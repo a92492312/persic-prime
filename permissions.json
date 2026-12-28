@@ -1,0 +1,14 @@
+{
+    "owner_id": "твой_дискорд_id",
+    "whitelist": [
+        "id_данилы"
+    ],
+    "blacklist": [
+        "id_лёха"
+    ],
+    "roles": {
+        "admin": ["owner_id"],
+        "trusted": ["id_данилы"],
+        "blocked": ["id_лёха"]
+    }
+}

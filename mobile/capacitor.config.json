@@ -1,0 +1,12 @@
+{
+  "appId": "ru.enterprise3826.persicprime",
+  "appName": "П.Е.Р.С.И.К. ПРАЙМ",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

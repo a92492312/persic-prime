@@ -1,0 +1,16 @@
+{
+  "name": "П.Е.Р.С.И.К. ПРАЙМ — Райя Абер",
+  "short_name": "ПЕРСИК ПРАЙМ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050916",
+  "theme_color": "#060C1A",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%23060B19'/%3E%3Ctext x='96' y='125' font-size='100' text-anchor='middle' fill='%23FF9E3B'%3E%E2%97%88%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,1195 @@
+=== СТРУКТУРА ФАЙЛОВ ===
+src/ai/accounts.cpp
+src/ai/accounts.h
+src/ai/agent.cpp
+src/ai/agent.h
+src/ai/brain.cpp
+src/ai/brain.h
+src/ai/engine.cpp
+src/ai/engine.h
+src/ai/gemini.cpp
+src/ai/gemini.h
+src/ai/memory.cpp
+src/ai/memory.h
+src/ai/mod.h
+src/ai/registry.cpp
+src/ai/registry.h
+src/ai/soul.cpp
+src/ai/soul.h
+src/ai/tools.cpp
+src/ai/tools.h
+src/cli.cpp
+src/cli.h
+src/core/config.h
+src/core/error.cpp
+src/core/error.h
+src/core/utils.cpp
+src/core/utils.h
+src/gui/chatwidget.cpp
+src/gui/chatwidget.h
+src/gui/converterwidget.cpp
+src/gui/converterwidget.h
+src/gui/dossierwidget.cpp
+src/gui/dossierwidget.h
+src/gui/mainwindow.cpp
+src/gui/mainwindow.h
+src/gui/memorywidget.cpp
+src/gui/memorywidget.h
+src/gui/settingswidget.cpp
+src/gui/settingswidget.h
+src/main.cpp
+
+=== CMakeLists.txt ===
+cmake_minimum_required(VERSION 3.16)
+project(persic_prime VERSION 2.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Disable Qt6 auto-MOC/UIC due to Flatpak/host glibc mismatch
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC OFF)
+set(CMAKE_AUTORCC OFF)
+
+# Qt 6
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Concurrent Sql)
+qt_standard_project_setup()
+
+# JSON: nlohmann/json (header-only)
+# SQLite: bundled as header-only for simplicity
+# Keyring: libsecret (Linux)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SECRET REQUIRED libsecret-1)
+
+# Sources
+set(CORE_SOURCES
+    src/core/error.cpp
+    src/core/utils.cpp
+)
+
+set(CORE_HEADERS
+    src/core/error.h
+    src/core/config.h
+    src/core/utils.h
+)
+
+set(AI_SOURCES
+    src/ai/soul.cpp
+    src/ai/memory.cpp
+    src/ai/accounts.cpp
+    src/ai/gemini.cpp
+    src/ai/brain.cpp
+    src/ai/tools.cpp
+    src/ai/agent.cpp
+    src/ai/engine.cpp
+    src/ai/registry.cpp
+)
+
+set(AI_HEADERS
+    src/ai/soul.h
+    src/ai/memory.h
+    src/ai/accounts.h
+    src/ai/gemini.h
+    src/ai/brain.h
+    src/ai/tools.h
+    src/ai/agent.h
+    src/ai/engine.h
+    src/ai/registry.h
+    src/ai/mod.h
+)
+
+set(GUI_SOURCES
+    src/gui/mainwindow.cpp
+    src/gui/chatwidget.cpp
+    src/gui/dossierwidget.cpp
+    src/gui/memorywidget.cpp
+    src/gui/settingswidget.cpp
+    src/gui/converterwidget.cpp
+)
+
+set(GUI_HEADERS
+    src/gui/mainwindow.h
+    src/gui/chatwidget.h
+    src/gui/dossierwidget.h
+    src/gui/memorywidget.h
+    src/gui/settingswidget.h
+    src/gui/converterwidget.h
+)
+
+set(EXECUTABLE_SOURCES
+    src/main.cpp
+    src/cli.cpp
+)
+
+set(EXECUTABLE_HEADERS
+    src/cli.h
+)
+
+add_executable(${PROJECT_NAME}
+    ${EXECUTABLE_SOURCES}
+    ${CORE_SOURCES}
+    ${CORE_HEADERS}
+    ${AI_SOURCES}
+    ${AI_HEADERS}
+    ${GUI_SOURCES}
+    ${GUI_HEADERS}
+)
+
+target_include_directories(${PROJECT_NAME} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    Qt6::Widgets
+    Qt6::Network
+    Qt6::Concurrent
+    Qt6::Sql
+    ${SECRET_LIBRARIES}
+)
+
+target_compile_options(${PROJECT_NAME} PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang,Intel>:-Wall -Wextra -Wpedantic>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+)
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    $<$<CONFIG:Release>:QT_NO_DEBUG_OUTPUT>
+    $<$<CONFIG:Release>:QT_NO_INFO_OUTPUT>
+)
+
+# Install
+install(TARGETS ${PROJECT_NAME} DESTINATION bin)
+
+=== build.sh ===
+#!/bin/bash
+set -e
+
+echo "=== П.Е.Р.С.И.К. ПРАЙМ — C++ (Qt 6) Сборка ==="
+echo ""
+
+# Check Qt6
+if ! command -v qmake6 &> /dev/null && ! command -v qmake &> /dev/null; then
+    echo "[ОШИБКА] Qt 6 не найден."
+    echo "Установите:"
+    echo "  Ubuntu/Debian: sudo apt install qt6-base-dev qt6-networkauth-dev"
+    echo "  Fedora:        sudo dnf install qt6-qtbase-devel qt6-qttools-devel"
+    echo "  Arch:          sudo pacman -S qt6-base qt6-tools"
+    echo "  Flatpak:       flatpak install org.freedesktop.Platform Qt"
+    exit 1
+fi
+
+if ! command -v cmake &> /dev/null; then
+    echo "[ОШИБКА] CMake не найден."
+    echo "Установите: sudo apt install cmake"
+    exit 1
+fi
+
+echo "[OK] CMake: $(cmake --version | head -1)"
+echo "[OK] Qt 6:  $(qmake6 --version 2>/dev/null || qmake --version 2>/dev/null | head -1)"
+echo ""
+
+# Clean build directory
+rm -rf build
+mkdir -p build
+cd build
+
+# Configure
+echo "=== Конфигурация ==="
+cmake .. -DCMAKE_BUILD_TYPE=Release
+echo ""
+
+# Build
+echo "=== Сборка ==="
+make -j$(nproc)
+echo ""
+
+# Run
+echo "=== Готово ==="
+echo "Запуск: ./persic_prime gui"
+echo "Вопрос: ./persic_prime ask \"вопрос\""
+echo "Досье:  ./persic_prime persona"
+echo "Проверка: ./persic_prime doctor"
+
+=== ЗАГОЛОВКИ (.h) ===
+
+--- src/ai/accounts.h ---
+#pragma once
+
+#include <QString>
+#include <QVector>
+#include <QVariantMap>
+#include "core/error.h"
+
+struct Account {
+    QString name;
+    QString model;
+};
+
+struct QuotaInfo {
+    int remaining = 0;
+    int limit = 0;
+    QString reset_date;
+};
+
+class AccountManager {
+public:
+    static AccountManager open();
+    static AccountManager withRoot(const QString& root);
+    static bool keyringAvailable();
+
+    AccountManager(const AccountManager&) = delete;
+    AccountManager& operator=(const AccountManager&) = delete;
+
+    QVector<Account> list() const;
+    bool add(const QString& name, const QString& key, const QString& model = "gemini-2.0-flash");
+    bool remove(const QString& name);
+    QString getKey(const QString& name) const;
+    QString getModel(const QString& name) const;
+    bool exists(const QString& name) const;
+
+    // Keyring operations (optional, may fail on some systems)
+    bool saveKey(const QString& name, const QString& key);
+    QString loadKey(const QString& name) const;
+    bool deleteKey(const QString& name);
+
+private:
+    explicit AccountManager(const QString& root);
+    QString m_root;
+    QString accountsFile() const;
+    QVariantMap loadAccounts() const;
+    bool saveAccounts(const QVariantMap& accounts) const;
+};
+
+--- src/ai/agent.h ---
+#pragma once
+
+#include <QString>
+#include <QVector>
+#include <functional>
+#include "ai/brain.h"
+#include "ai/gemini.h"
+#include "ai/tools.h"
+#include "ai/soul.h"
+#include "ai/memory.h"
+
+enum class AgentEventKind {
+    User,
+    Thinking,
+    ToolStarted,
+    ToolFinished,
+    ToolFedBack,
+    Answer,
+    Notice,
+    Failure
+};
+
+struct AgentEvent {
+    AgentEventKind kind;
+    QString text;
+    QString tool;
+    QString output;
+    bool ok = true;
+
+    static AgentEvent thinking() { return {AgentEventKind::Thinking, QString(), QString(), QString(), true}; }
+    static AgentEvent toolStarted(const QString& tool) { return {AgentEventKind::ToolStarted, QString(), tool, QString(), true}; }
+    static AgentEvent toolFinished(const QString& tool, bool ok, const QString& output) {
+        return {AgentEventKind::ToolFinished, QString(), tool, output, ok};
+    }
+    static AgentEvent toolFedBack(const QString& tool) {
+        return {AgentEventKind::ToolFedBack, QString(), tool, QString(), true};
+    }
+    static AgentEvent answer(const QString& text) { return {AgentEventKind::Answer, text, QString(), QString(), true}; }
+    static AgentEvent notice(const QString& text) { return {AgentEventKind::Notice, text, QString(), QString(), true}; }
+    static AgentEvent failure(const QString& text) { return {AgentEventKind::Failure, text, QString(), QString(), false}; }
+};
+
+using EventCallback = std::function<void(const AgentEvent&)>;
+
+class Agent {
+public:
+    Agent(Brain* brain, Soul& soul, const Memory& memory, Tools* tools);
+    Agent(GeminiClient* gemini, Soul& soul, const Memory& memory, Tools* tools);
+
+    Agent& withUser(const QString& name);
+    Agent& withFocus(const QString& focus);
+
+    // Run agent with a question
+    QString run(const QString& question, EventCallback cb = nullptr, int timeout_ms = 60000);
+
+    // Improve persona
+    QString improve(const QString& focus, EventCallback cb = nullptr, int timeout_ms = 120000);
+
+private:
+    QString buildPrompt(const QString& question) const;
+    QString extractAnswer(const QString& raw) const;
+
+    Brain* m_brain = nullptr;
+    GeminiClient* m_gemini = nullptr;
+    Soul* m_soul = nullptr;
+    const Memory* m_memory = nullptr;
+    Tools* m_tools = nullptr;
+    QString m_userName;
+    QString m_focus;
+};
+
+--- src/ai/brain.h ---
+#pragma once
+
+#include <memory>
+#include <QObject>
+#include <QString>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QTimer>
+#include <QEventLoop>
+#include "core/config.h"
+#include "ai/gemini.h"
+
+class Brain : public QObject {
+    Q_OBJECT
+
+public:
+    static std::unique_ptr<Brain> createBrowser(const BrainConfig& config, QObject* parent = nullptr);
+
+    Brain(const Brain&) = delete;
+    Brain& operator=(const Brain&) = delete;
+    ~Brain() override = default;
+
+    // Browser operations
+    bool newDialog();
+    bool sendMessage(const QString& message);
+    QString getLastResponse();
+    void shutdown();
+
+    // Status
+    bool isConnected() const { return m_connected; }
+    QString status() const { return m_status; }
+
+    // Blocking ask
+    QString ask(const QString& question, const QString& persona = QString());
+
+    // Diagnose environment
+    struct Diagnosis {
+        QString chrome;
+        QString chromedriver;
+        bool driver_running = false;
+        bool version_match = false;
+        bool saved_session = false;
+    };
+    static Diagnosis diagnose(const BrainConfig& config);
+
+signals:
+    void thinking();
+    void answer(const QString& text);
+    void notice(const QString& text);
+    void failure(const QString& text);
+
+private:
+    explicit Brain(const BrainConfig& config, QObject* parent = nullptr);
+
+    bool connectToBrowser();
+    QString executeCdp(const QString& command, const QVariantMap& params = QVariantMap());
+    QString waitForDialog(int timeout_ms = 30000);
+    bool checkSession();
+    QString waitForResponse();
+
+    BrainConfig m_config;
+    QNetworkAccessManager m_network;
+    QString m_webdriverUrl;
+    bool m_connected = false;
+    QString m_status;
+    QString m_lastResponse;
+    QString m_pageId;
+    QString m_sessionId;
+    int m_timeout_ms = 30000;
+
+    // For blocking calls
+    QEventLoop* m_loop = nullptr;
+    QString m_blockingResult;
+    QString m_blockingError;
+};
+
+--- src/ai/engine.h ---
+#pragma once
+
+#include <memory>
+#include <QString>
+#include "ai/brain.h"
+#include "ai/gemini.h"
+#include "core/config.h"
+
+class Engine {
+public:
+    Engine(Engine&&) noexcept = default;
+    Engine& operator=(Engine&&) noexcept = default;
+    enum Type { Browser, Gemini };
+
+    explicit Engine(Type type);
+    ~Engine();
+
+    // Create from config
+    static Engine createBrowser(const BrainConfig& config);
+    static Engine createGemini(const GeminiConfig& config);
+
+    Type type() const { return m_type; }
+
+    // Ask a question (blocking)
+    QString ask(const QString& question, int timeout_ms = 60000);
+
+    // Shutdown
+    void shutdown();
+
+    // Check if connected
+    bool isConnected() const;
+
+private:
+    Type m_type;
+    std::unique_ptr<Brain> m_brain;
+    std::unique_ptr<GeminiClient> m_gemini;
+};
+
+--- src/ai/gemini.h ---
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QNetworkAccessManager>
+#include <QEventLoop>
+#include <QPointer>
+#include "core/config.h"
+// подключите ваш заголовок с GeminiConfig
+
+class QNetworkReply;
+
+class GeminiClient : public QObject {
+    Q_OBJECT
+
+public:
+    explicit GeminiClient(const GeminiConfig& config, QObject* parent = nullptr);
+    ~GeminiClient() override;
+
+    void ask(const QString& question);
+    void askWithContext(const QString& question, const QString& context);
+    QString askBlocking(const QString& question, int timeout_ms = 30000);
+
+signals:
+    void thinking();
+    void answer(const QString& text);
+    void failure(const QString& error);
+
+private slots:
+    void parseResponse(QNetworkReply* reply);
+
+private:
+    void sendRequest(const QString& question, const QString& systemContext = QString());
+
+    GeminiConfig m_config;
+    QNetworkAccessManager m_network;
+    QPointer<QEventLoop> m_loop;
+    QString m_lastQuestion;
+    QString m_context;
+    QString m_partialAnswer;
+    QString m_blockingResult;
+    QString m_blockingError;
+    int m_timeout_ms = 30000;
+    bool m_thinking = false;
+    bool m_done = false;
+};
+
+--- src/ai/memory.h ---
+#pragma once
+
+#include <QString>
+#include <QVector>
+#include "core/error.h"
+
+struct MemoryEntry {
+    QString timestamp;
+    QString text;
+};
+
+class Memory {
+public:
+    static Memory open();
+
+    Memory(const Memory&) = delete;
+    Memory& operator=(const Memory&) = delete;
+
+    QString read() const;
+    bool write(const QString& text);
+    bool addNote(const QString& text);
+    QVector<MemoryEntry> entries() const;
+
+private:
+    explicit Memory(const QString& path);
+    QString m_path;
+};
+
+--- src/ai/mod.h ---
+#pragma once
+
+// AI module includes
+#include "ai/soul.h"
+#include "ai/memory.h"
+#include "ai/accounts.h"
+#include "ai/gemini.h"
+#include "ai/brain.h"
+#include "ai/tools.h"
+#include "ai/agent.h"
+#include "ai/engine.h"
+#include "ai/registry.h"
+
+--- src/ai/registry.h ---
+#include "ai/soul.h"
+#pragma once
+
+#include <QString>
+#include <QMap>
+#include <functional>
+#include "ai/tools.h"
+#include "core/config.h"
+
+using ToolFunc = std::function<ToolResult(const QVariantMap&)>;
+
+class Registry {
+public:
+    explicit Registry(const Soul& soul, const ToolPolicy& policy);
+
+    // Execute a tool by name
+    ToolResult execute(const QString& name, const QVariantMap& params = QVariantMap());
+
+    // List available tools
+    QVector<QString> availableTools() const;
+
+private:
+    void registerTool(const QString& name, ToolFunc func);
+
+    const Soul& m_soul;
+    Tools m_tools;
+    QMap<QString, ToolFunc> m_registry;
+};
+
+--- src/ai/soul.h ---
+#pragma once
+
+#include <QString>
+#include <QDir>
+#include <QDateTime>
+#include <QVector>
+#include "core/error.h"
+
+class Soul {
+public:
+    static Soul open();
+
+    Soul(const Soul&) = delete;
+    Soul& operator=(const Soul&) = delete;
+
+    QString dir() const { return m_dir; }
+    QString personaPath() const;
+    QString readPersona() const;
+    bool writePersona(const QString& text, bool backup = true);
+
+    QVector<QString> versions() const;
+    bool rollback(int idx = -1);
+    bool restoreDefault();
+
+private:
+    explicit Soul(const QString& dir);
+    QString m_dir;
+    QString m_notesDir;
+    QString m_memoryPath;
+    QString m_dossierPath;
+
+    void ensureDirs();
+    QString defaultPersona() const;
+};
+
+--- src/ai/tools.h ---
+#pragma once
+
+#include <QString>
+#include <QVector>
+#include <QVariantMap>
+#include "core/config.h"
+
+class ToolResult {
+public:
+    QString tool;
+    QString output;
+    bool ok = true;
+    QString error;
+};
+
+class Tools {
+public:
+    explicit Tools(const ToolPolicy& policy);
+
+    // Execute bash command
+    ToolResult bash(const QString& command, int timeout_ms = 30000);
+
+    // Read file
+    ToolResult readFile(const QString& path);
+
+    // Write file
+    ToolResult writeFile(const QString& path, const QString& content);
+
+    // List directory
+    ToolResult listDir(const QString& path);
+
+    // Get persona
+    ToolResult getPersona();
+
+    // Update persona
+    ToolResult updatePersona(const QString& text);
+
+    // Check if tool is allowed
+    bool isAllowed(const QString& tool) const;
+
+private:
+    ToolPolicy m_policy;
+};
+
+--- src/cli.h ---
+#pragma once
+
+#include <QCommandLineParser>
+#include <QCommandLineOption>
+
+class Cli {
+public:
+    Cli();
+
+    bool parse(int argc, char** argv);
+
+    enum class Command {
+        Gui,
+        App,
+        Ask,
+        Persona,
+        Doctor,
+        Accounts,
+        None
+    };
+
+    Command command() const { return m_command; }
+    QString askQuestion() const { return m_askQuestion; }
+
+    // Runtime options
+    QString attach() const { return m_attach; }
+    QString webdriverUrl() const { return m_webdriverUrl; }
+    QString chromedriver() const { return m_chromedriver; }
+    QString chrome() const { return m_chrome; }
+    QString profile() const { return m_profile; }
+    bool visible() const { return m_visible; }
+    bool allowShell() const { return m_allowShell; }
+    bool allowSelfEdit() const { return m_allowSelfEdit; }
+    QString name() const { return m_name; }
+    QString account() const { return m_account; }
+    QString geminiKey() const { return m_geminiKey; }
+    QString geminiModel() const { return m_geminiModel; }
+    quint16 vncPort() const { return m_vncPort; }
+
+    // Account subcommand
+    enum class AccountCmd {
+        Add,
+        Remove,
+        List
+    };
+    AccountCmd accountCmd() const { return m_accountCmd; }
+    QString accountName() const { return m_accountName; }
+    QString accountKey() const { return m_accountKey; }
+    QString accountModel() const { return m_accountModel; }
+
+private:
+    void setupOptions();
+    void handleHelp();
+
+    Command m_command = Command::None;
+    QString m_askQuestion;
+
+    // Runtime options
+    QString m_attach;
+    QString m_webdriverUrl;
+    QString m_chromedriver;
+    QString m_chrome;
+    QString m_profile;
+    bool m_visible = false;
+    bool m_allowShell = false;
+    bool m_allowSelfEdit = false;
+    QString m_name;
+    QString m_account;
+    QString m_geminiKey;
+    QString m_geminiModel = "gemini-2.0-flash";
+    quint16 m_vncPort = 0;
+
+    // Account subcommand
+    AccountCmd m_accountCmd = AccountCmd::List;
+    QString m_accountName;
+    QString m_accountKey;
+    QString m_accountModel;
+
+    QCommandLineParser m_parser;
+};
+
+--- src/core/config.h ---
+#pragma once
+
+#include <QString>
+#include <QJsonObject>
+
+struct BrainConfig {
+    QString webdriver_url;
+    QString chromedriver_path;
+    QString chrome_binary;
+    QString profile_dir;
+    bool headless = true;
+    QString debugger_address;
+    quint16 vnc_port = 0;
+    QString chat_url;
+
+    static QString default_webdriver() {
+        return "http://127.0.0.1:4444";
+    }
+
+    static QString default_profile() {
+        QString home = qgetenv("HOME");
+        return home + "/.persic_prime/profile";
+    }
+
+    BrainConfig()
+        : webdriver_url(default_webdriver())
+        , profile_dir(default_profile())
+        , chat_url("https://chat.deepseek.com")
+    {}
+};
+
+struct ToolPolicy {
+    bool allow_shell = false;
+    bool allow_self_edit = false;
+};
+
+struct GeminiConfig {
+    QString api_key;
+    QString model = "gemini-2.0-flash";
+    double temperature = 0.7;
+    int max_tokens = 4096;
+
+    GeminiConfig() = default;
+};
+
+struct RuntimeConfig {
+    BrainConfig brain;
+    ToolPolicy policy;
+    GeminiConfig gemini;
+    QString user_name;
+    quint16 vnc_port = 0;
+
+    RuntimeConfig() = default;
+};
+
+--- src/core/error.h ---
+#pragma once
+
+#include <QString>
+#include <QException>
+
+class PersicError : public QException {
+public:
+    enum class Kind {
+        Browser,
+        Dom,
+        NoSession,
+        Timeout,
+        Io,
+        Config,
+        Inference,
+        Tool,
+        General
+    };
+
+    explicit PersicError(Kind kind = Kind::General, const QString& msg = QString());
+    Kind kind() const { return m_kind; }
+    QString message() const { return m_message; }
+    QString formatted() const;
+
+    [[noreturn]] static void raise(Kind kind, const QString& msg);
+    [[noreturn]] static void throwIf(bool cond, Kind kind, const QString& msg);
+
+    void throwAsException() const;
+
+protected:
+    Kind m_kind = Kind::General;
+    QString m_message;
+};
+
+--- src/core/utils.h ---
+#pragma once
+
+#include <QString>
+#include <QDateTime>
+#include <QDir>
+#include <QStandardPaths>
+
+namespace Utils {
+
+// Get base directory for persic_prime data
+QString baseDir();
+
+// Get persona path
+QString personaPath();
+
+// Format timestamp
+QString timestamp();
+
+// Format time only (HH:MM)
+QString timeOnly();
+
+// One-line truncation (like Rust's one_line)
+QString toOneLine(const QString& text, int max_len = 120);
+
+// Read file to string
+QString readFile(const QString& path);
+
+// Write string to file (creates parent dirs)
+bool writeFile(const QString& path, const QString& content);
+
+// Append to file
+bool appendFile(const QString& path, const QString& content);
+
+// Check if file exists
+bool fileExists(const QString& path);
+
+// Get home directory
+QString homeDir();
+
+// Run command and get output
+QString runCommand(const QString& cmd, int timeout_ms = 30000);
+
+// Check if command exists
+bool commandExists(const QString& cmd);
+
+// Get version of Chrome/Chromium
+QString getChromeVersion();
+
+// Get version of chromedriver
+QString getChromeDriverVersion();
+
+}
+
+--- src/gui/chatwidget.h ---
+#pragma once
+
+#include <QWidget>
+#include <QTextEdit>
+#include <QLineEdit>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QLabel>
+#include <QScrollArea>
+#include <QKeyEvent>
+#include <QDateTime>
+#include <QVector>
+#include <QStringList>
+#include <functional>
+
+class ChatWidget : public QWidget {
+public:
+    enum class EntryKind {
+        User,
+        Raya,
+        System,
+        Error,
+        Tool,
+        Note
+    };
+
+    using AskCallback = std::function<void(const QString&)>;
+    using ImproveCallback = std::function<void(const QString&)>;
+    using ResetCallback = std::function<void()>;
+    using TabChangedCallback = std::function<void(int)>;
+
+    explicit ChatWidget(class Soul& soul, class Memory& memory,
+                        class AccountManager& accounts);
+
+    void setCallbacks(AskCallback ask, ImproveCallback improve,
+                      ResetCallback reset, TabChangedCallback tab);
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
+
+private:
+    void onSend();
+
+
+    struct Entry {
+        QString who;
+        QString body;
+        QString time;
+        EntryKind kind;
+    };
+
+    void setupUI();
+    void addEntry(const QString& who, const QString& body, EntryKind kind);
+    void addMessage(EntryKind kind, const QString& who, const QString& body);
+    void processCommand(const QString& line);
+    QString formatTime() const;
+    void handleHelp();
+    void handleImprove(const QString& focus);
+    void handleReset();
+    void handleVersions();
+    void handleRollback(const QString& idx);
+    void handleRestore();
+    void handleFile();
+    void handleNote(const QString& text);
+    void handleMemory();
+    void handleDossier(const QString& sub);
+    void handleQuit();
+
+    Soul& m_soul;
+    Memory& m_memory;
+    AccountManager& m_accounts;
+
+    QVBoxLayout* m_mainLayout;
+    QScrollArea* m_scrollArea;
+    QWidget* m_scrollContent;
+    QVBoxLayout* m_entriesLayout;
+    QLineEdit* m_input;
+    QPushButton* m_sendButton;
+    QLabel* m_statusLabel;
+
+    QVector<Entry> m_entries;
+    QStringList m_history;
+    int m_historyPos = 0;
+    bool m_stickBottom = true;
+
+    AskCallback m_askCb;
+    ImproveCallback m_improveCb;
+    ResetCallback m_resetCb;
+    TabChangedCallback m_tabCb;
+};
+
+--- src/gui/converterwidget.h ---
+#pragma once
+
+#include <QWidget>
+#include <QVBoxLayout>
+#include <QFormLayout>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QLabel>
+
+class ConverterWidget : public QWidget {
+public:
+    explicit ConverterWidget();
+
+private:
+    void setupUI();
+    void convert();
+
+    QVBoxLayout* m_layout;
+
+    QLineEdit* m_inputField;
+    QLineEdit* m_outputField;
+    QLineEdit* m_itemName;
+    QLineEdit* m_pmCost;
+    QLineEdit* m_components;
+    QLineEdit* m_notes;
+
+    QPushButton* m_convertButton;
+    QLabel* m_statusLabel;
+};
+
+--- src/gui/dossierwidget.h ---
+#pragma once
+
+#include <QWidget>
+#include <QVBoxLayout>
+#include <QTextEdit>
+#include <QPushButton>
+#include <QLabel>
+#include <functional>
+
+class Soul;
+
+class DossierWidget : public QWidget {
+public:
+    using SaveCallback = std::function<void(const QString&)>;
+
+    explicit DossierWidget(Soul& soul);
+
+    void setSaveCallback(SaveCallback cb) { m_saveCb = std::move(cb); }
+
+private:
+    void setupUI();
+    void loadPersona();
+    void savePersona();
+
+    Soul& m_soul;
+    QVBoxLayout* m_layout;
+    QTextEdit* m_editor;
+    QPushButton* m_saveButton;
+    QLabel* m_statusLabel;
+    QString m_originalText;
+    bool m_dirty = false;
+
+    SaveCallback m_saveCb;
+};
+
+--- src/gui/mainwindow.h ---
+#pragma once
+
+#include <QWidget>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+#include <QMenuBar>
+#include <QStatusBar>
+#include <QLabel>
+#include <QNetworkAccessManager>
+#include "core/config.h"
+#include "ai/soul.h"
+#include "ai/memory.h"
+#include "ai/accounts.h"
+
+class ChatWidget;
+class DossierWidget;
+class ConverterWidget;
+class MemoryWidget;
+class SettingsWidget;
+
+class MainWindow : public QWidget {
+public:
+    void closeEvent(QCloseEvent* event) override;
+    explicit MainWindow(const BrainConfig& config, const ToolPolicy& policy,
+                        const QString& userName = QString());
+    ~MainWindow() override;
+
+    QWidget* nativeWindow() { return this; }
+
+private:
+    void setupUI();
+    void setupTheme();
+    void setupActions();
+    void createTabs();
+
+    BrainConfig m_config;
+    ToolPolicy m_policy;
+    QString m_userName;
+
+    Soul m_soul;
+    Memory m_memory;
+    AccountManager m_accounts;
+
+    QStackedWidget* m_tabs;
+    ChatWidget* m_chatWidget;
+    DossierWidget* m_dossierWidget;
+    ConverterWidget* m_converterWidget;
+    MemoryWidget* m_memoryWidget;
+    SettingsWidget* m_settingsWidget;
+
+    QMenuBar* m_menuBar;
+    QStatusBar* m_statusBar;
+    QLabel* m_statusLabel;
+
+    QNetworkAccessManager m_network;
+};
+
+--- src/gui/memorywidget.h ---
+#pragma once
+
+#include <QWidget>
+#include <QVBoxLayout>
+#include <QTextEdit>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QLabel>
+
+class Memory;
+
+class MemoryWidget : public QWidget {
+public:
+    explicit MemoryWidget(Memory& memory);
+
+private:
+    void setupUI();
+    void loadMemory();
+    void saveMemory();
+    void addNote();
+
+    Memory& m_memory;
+    QVBoxLayout* m_layout;
+    QTextEdit* m_editor;
+    QLineEdit* m_noteInput;
+    QPushButton* m_saveButton;
+    QPushButton* m_addNoteButton;
+    QLabel* m_statusLabel;
+    QString m_originalText;
+    bool m_dirty = false;
+};
+
+--- src/gui/settingswidget.h ---
+#pragma once
+
+#include <QWidget>
+#include <QVBoxLayout>
+#include <QFormLayout>
+#include <QLineEdit>
+#include <QCheckBox>
+#include <QPushButton>
+#include <QLabel>
+#include "core/config.h"
+
+class AccountManager;
+
+class SettingsWidget : public QWidget {
+public:
+    using ReconnectCallback = std::function<void()>;
+
+    SettingsWidget(const BrainConfig& config, const ToolPolicy& policy,
+                   AccountManager& accounts);
+
+    void setReconnectCallback(ReconnectCallback cb) { m_reconnectCb = std::move(cb); }
+
+private:
+    void setupUI();
+    void loadSettings();
+    void saveSettings();
+    void onAccountAdd();
+    void onAccountRemove();
+    void onAccountList();
+
+    BrainConfig m_config;
+    ToolPolicy m_policy;
+    AccountManager& m_accounts;
+
+    QVBoxLayout* m_layout;
+
+    // Browser settings
+    QLineEdit* m_webdriverUrl;
+    QLineEdit* m_chromePath;
+    QLineEdit* m_profileDir;
+    QCheckBox* m_headless;
+    QLineEdit* m_debuggerAddress;
+
+    // Gemini settings
+    QLineEdit* m_geminiKey;
+    QLineEdit* m_geminiModel;
+
+    // Policy
+    QCheckBox* m_allowShell;
+    QCheckBox* m_allowSelfEdit;
+    QLineEdit* m_userName;
+
+    // Account management
+    QPushButton* m_accountAddBtn;
+    QPushButton* m_accountRemoveBtn;
+    QPushButton* m_accountListBtn;
+    QLineEdit* m_accountNameInput;
+    QLineEdit* m_accountKeyInput;
+
+    QLabel* m_statusLabel;
+
+    ReconnectCallback m_reconnectCb;
+};

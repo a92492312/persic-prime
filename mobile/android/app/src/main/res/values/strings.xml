@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">П.Е.Р.С.И.К. ПРАЙМ</string>
+    <string name="title_activity_main">П.Е.Р.С.И.К. ПРАЙМ</string>
+    <string name="package_name">ru.enterprise3826.persicprime</string>
+    <string name="custom_url_scheme">ru.enterprise3826.persicprime</string>
+</resources>

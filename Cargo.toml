@@ -1,0 +1,57 @@
+[package]
+name = "persic_prime"
+version = "2.0.0"
+edition = "2021"
+description = "П.Е.Р.С.И.К. «ПРАЙМ» — автономный терминал Носителя. Мозг: браузерный чат DeepSeek, Gemini API или локальная модель."
+
+[dependencies]
+# Управление настоящим браузером (WebDriver) — «глаза и руки» Раи
+thirtyfour = "0.35"
+
+# HTTP-клиент для Gemini API
+reqwest = { version = "0.12", features = ["json"] }
+
+# Асинхронный рантайм
+tokio = { version = "1.0", features = ["full"] }
+
+# Потоки для асинхронных событий терминала
+futures = "0.3"
+
+# TUI-приложение в терминале (вместо веб-сайта)
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+
+# Графическое окно Носителя (egui/eframe) — работает и в Wayland, и в X11
+eframe = { version = "0.37", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+
+# Сериализация
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# CLI
+clap = { version = "4.4", features = ["derive"] }
+
+# Дата для меток версий промпта
+chrono = "0.4"
+
+# Системный keyring для хранения API-ключей
+keyring = "3"
+
+# Буфер обмена (Wayland/X11/Windows/Mac)
+arboard = { version = "3", features = ["wayland-data-control", "wl-clipboard-rs"] }
+
+# Ошибки и логирование
+anyhow = "1.0"
+thiserror = "1.0"
+log = "0.4"
+env_logger = "0.11"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
