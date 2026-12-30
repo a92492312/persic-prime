@@ -60,7 +60,7 @@ struct ClaudeCodeConfig {
 
 struct OpenCodeConfig {
     QString binary = "opencode";
-    QString model = "ds-browser/deepseek-browser";
+    QString model = "opencode/deepseek-v4.1-flash-free";
     QStringList fallback_models = {
         "opencode/deepseek-v4.1-flash-free",
         "opencode/mimo-v2.6-flash-free",

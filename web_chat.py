@@ -50,7 +50,7 @@ def ask_raya(text: str) -> str:
         headers={"Content-Type": "application/json", "X-Raya-Pin": PIN}, method="POST"
     )
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with urllib.request.urlopen(req, timeout=600) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 data = json.loads(raw)
@@ -518,7 +518,7 @@ def proxy_to_core(method, path_with_query, body, headers, client_ip=""):
     req = urllib.request.Request(url, data=body if method in ("POST", "PUT", "PATCH") else None,
                                  headers=fwd, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=600) as resp:
             return resp.status, resp.headers.get("Content-Type", "application/json; charset=utf-8"), resp.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get("Content-Type", "application/json; charset=utf-8"), e.read()

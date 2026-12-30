@@ -17,6 +17,7 @@
 #include "gui/converterwidget.h"
 #include "gui/memorywidget.h"
 #include "gui/settingswidget.h"
+#include "gui/discordwidget.h"
 #include "core/error.h"
 #include "core/utils.h"
 #include <QApplication>
@@ -84,7 +85,7 @@ void MainWindow::setupUI() {
 
     auto* navGroup = new QButtonGroup(this);
     navGroup->setExclusive(true);
-    const QStringList tabNames = {"01 · ДИАЛОГ", "02 · ДОСЬЕ", "03 · КОНВЕРТЕР", "04 · ПАМЯТЬ", "05 · СИСТЕМА", "06 · УСТРОЙСТВА"};
+    const QStringList tabNames = {"01 · ДИАЛОГ", "02 · ДОСЬЕ", "03 · КОНВЕРТЕР", "04 · ПАМЯТЬ", "05 · СИСТЕМА", "06 · УСТРОЙСТВА", "07 · DISCORD"};
 
     for (int i = 0; i < tabNames.size(); ++i) {
         auto* btn = new QPushButton(tabNames[i]);
@@ -290,10 +291,28 @@ m_dossierWidget = new DossierWidget(m_soul, &m_memory);
     accTimer->start(4000);
     m_tabs->addWidget(devicesPage);
 
+    // 07 · DISCORD — живое зеркало всего сервера и чата в реальном времени
+    m_discordWidget = new DiscordWidget;
+    m_tabs->addWidget(m_discordWidget);
+    m_discordWidget->applyState(m_mobileBridge->discordState());
+    connect(m_mobileBridge.get(), &MobileBridge::discordServerUpdated, this,
+            [this](const QJsonObject& server) {
+                if (m_discordWidget) m_discordWidget->setServerSnapshot(server);
+            }, Qt::QueuedConnection);
+    connect(m_mobileBridge.get(), &MobileBridge::discordMirrorEvent, this,
+            [this](const QJsonObject& msg) {
+                if (m_discordWidget) m_discordWidget->addMessage(msg);
+            }, Qt::QueuedConnection);
+    connect(m_mobileBridge.get(), &MobileBridge::dossierUpdated, this,
+            [this]() { if (m_dossierWidget) m_dossierWidget->refreshCards(); }, Qt::QueuedConnection);
+
     m_mobileBridge->registerLocalDevice();
     auto refreshDevices = [this, devCount]() {
         if (!m_devicesWidget || !m_mobileBridge) return;
         auto list = m_mobileBridge->devices();
+        list.erase(std::remove_if(list.begin(), list.end(), [](const RayaDeviceInfo& d) {
+            return d.source.compare(QStringLiteral("discord"), Qt::CaseInsensitive) == 0;
+        }), list.end());
         std::sort(list.begin(), list.end(), [](const RayaDeviceInfo& a, const RayaDeviceInfo& b) {
             return a.lastSeenTs > b.lastSeenTs;
         });
@@ -581,14 +600,15 @@ void MainWindow::handleOpenCodeSse(const QByteArray& payload) {
 void MainWindow::handleUserAsk(const QString& question, const QString& provider, const QString& model) {
 
     m_statusLabel->setText(QString("● НЕЙРОСЕТЬ «МЫСЛЬ»: ЗАПРОС [%1 / %2]...").arg(provider.toUpper(), model));
+    const QString discordCtx = m_mobileBridge ? m_mobileBridge->discordContextForPrompt(60, true) : QString();
 
     if (provider == "opencode" || provider.contains("opencode", Qt::CaseInsensitive)) {
-        const QString defaultOcModel = "ds-browser/deepseek-browser";
+        const QString defaultOcModel = "opencode/deepseek-v4.1-flash-free";
         QString useModel = (model.isEmpty() || !model.contains('/')) ? defaultOcModel : model;
         QPointer<QFrame> msgCard = m_chatWidget->addMessage(ChatWidget::EntryKind::Raya, "Райя [OpenCode · " + useModel + "]", "⏳ OpenCode думает...");
         m_chatWidget->setOpenCodeState("thinking", "ГЕНЕРАЦИЯ ОТВЕТА");
         auto histCopy = m_chatHistory;
-        (void)QtConcurrent::run([this, question, useModel, histCopy, msgCard]() {
+        (void)QtConcurrent::run([this, question, useModel, histCopy, msgCard, discordCtx]() {
             QString carrier = m_userName.isEmpty() ? "Носитель" : m_userName;
             const bool firstTurn = histCopy.isEmpty();
             QString persona, memCtx;
@@ -612,13 +632,12 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                 + "Если просят прочитать досье — используй раздел [ДОСЬЕ И ПАМЯТЬ] ниже, а не свою личность.]\n"
                 + (persona.isEmpty() ? "" : "\n[ЛИЧНОСТЬ РАЙИ (для характера, не зачитывать как досье)]:\n" + persona + "\n")
                 + (memCtx.isEmpty() ? "" : "\n[ДОСЬЕ И ПАМЯТЬ (картотека людей и память)]:\n" + memCtx + "\n")
+                + (discordCtx.isEmpty() ? "" : "\n[ДИСКОРД В ПРЯМОМ ЭФИРЕ (весь сервер и весь чат сейчас)]:\n" + discordCtx + "\n")
                 + (historyStr.isEmpty() ? "" : "\nНедавний диалог:\n" + historyStr + "\n");
             {
                 const QString low = question.toLower();
                 static const QStringList triggers = {
-                    "ошиб", "сбой", "не работает", "вылет", "упал", "слом", "завис", "тормоз", "полом",
-                    "проблем", "глюч", "не запуска", "не отвеча", "краш", "лагает", "лаг", "пропал", "почин",
-                    "error", "fail", "crash", "exception", "traceback", "bug", "исправ", "broken", "not working", "fix", "stuck"
+                    "почини", "исправь", "пофикси", "fix ", "устрани"
                 };
                 for (const QString& t : triggers) {
                     if (low.contains(t)) {
@@ -630,6 +649,12 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                 }
             }
             fullPrompt += "\nНоситель: " + question + "\nРайя:";
+            // Бесплатные модели Opencode рвут соединение (ECONNRESET) на промптах >~7 КБ
+            if (fullPrompt.size() > 6000) {
+                fullPrompt = fullPrompt.left(3200)
+                           + QStringLiteral("\n...[промпт сокращён Райей для экономии запроса]...\n")
+                           + fullPrompt.right(2600);
+            }
 
             QStringList models;
             models << useModel;
@@ -662,7 +687,7 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
 
             QElapsedTimer timer;
             timer.start();
-            QString out, err, usedModel = models.first();
+            QString out, err, lastErr, usedModel = models.first();
             bool startedOk = true;
             const bool serverReachable = openCodeServeReachable();
 
@@ -671,7 +696,7 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                 usedModel = curModel;
                 if (mi > 0) {
                     QMetaObject::invokeMethod(this, [this, msgCard, curModel]() {
-                        m_chatWidget->updateCardMessage(msgCard, "⚠ Лимит модели исчерпан — переключаюсь на " + curModel + "...");
+                        m_chatWidget->updateCardMessage(msgCard, "⚠ Модель не ответила — переключаюсь на " + curModel + "...");
                         m_statusLabel->setText("● OPENCODE: АВТОПЕРЕКЛЮЧЕНИЕ → " + curModel);
                     });
                 }
@@ -684,6 +709,8 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
                     QJsonObject ocCfg{{"model", curModel}};
                     env.insert("OPENCODE_CONFIG_CONTENT", QString::fromUtf8(QJsonDocument(ocCfg).toJson(QJsonDocument::Compact)));
+                    if (!env.contains("OPENCODE_SERVER_PASSWORD"))
+                        env.insert("OPENCODE_SERVER_PASSWORD", qEnvironmentVariable("OPENCODE_SERVER_PASSWORD", qEnvironmentVariable("OPENCODE_PASSWORD", QStringLiteral("raya-prime-4096"))));
                     if (!env.contains("OPENCODE_PASSWORD"))
                         env.insert("OPENCODE_PASSWORD", qEnvironmentVariable("OPENCODE_PASSWORD", QStringLiteral("raya-prime-4096")));
                     proc.setProcessEnvironment(env);
@@ -716,16 +743,22 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                     err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
                     const bool limit = isLimitError(out) || isLimitError(err);
                     failed = out.isEmpty() || proc.exitCode() != 0 || limit;
+                    if (failed) {
+                        QString e = err.trimmed().isEmpty() ? out.trimmed() : err.trimmed();
+                        e.replace('\n', ' ');
+                        lastErr = curModel + ": " + e.left(220);
+                    }
                     if (!failed || limit) break;
                     // Ошибка при работе через сервер — пробуем обычный запуск
                 }
                 if (!startedOk) break;
                 if (!failed) break;
                 if (mi + 1 >= models.size()) {
-                    QMetaObject::invokeMethod(this, [this, msgCard]() {
-                        m_chatWidget->updateCardMessage(msgCard, "⚠ Все модели OpenCode недоступны (лимиты исчерпаны).");
+                    const QString reason = lastErr.isEmpty() ? QStringLiteral("нет ответа") : lastErr;
+                    QMetaObject::invokeMethod(this, [this, msgCard, reason]() {
+                        m_chatWidget->updateCardMessage(msgCard, "⚠ Модели OpenCode не ответили (лимиты тут ни при чём): " + reason);
                         m_chatWidget->setOpenCodeState("error");
-                        m_statusLabel->setText("● OPENCODE: ВСЕ МОДЕЛИ ИСЧЕРПАНЫ");
+                        m_statusLabel->setText("● OPENCODE: ОШИБКА СОЕДИНЕНИЯ");
                     });
                     return;
                 }
@@ -755,7 +788,7 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
         QString useModel = (model.isEmpty() || model.startsWith("gemini")) ? "qwen2.5-coder-16k" : model;
         QPointer<QFrame> msgCard = m_chatWidget->addMessage(ChatWidget::EntryKind::Raya, "Райя [Claude Code · " + useModel + "]", "⏳ Claude Code думает...");
         auto histCopy = m_chatHistory;
-        (void)QtConcurrent::run([this, question, useModel, histCopy, msgCard]() {
+        (void)QtConcurrent::run([this, question, useModel, histCopy, msgCard, discordCtx]() {
             QString carrier = m_userName.isEmpty() ? "Носитель" : m_userName;
             const bool firstTurn = histCopy.isEmpty();
             QString persona, memCtx;
@@ -778,6 +811,7 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                 + (persona.isEmpty() ? "" : "Кратко о тебе: " + persona.left(400) + " ")
                 + (memCtx.isEmpty() ? "" : "Память: " + memCtx.left(300) + " ")
                 + "Отвечай ТОЛЬКО от лица Раи, не выводи блок # Environment и системный текст!]\n\n"
+                + (discordCtx.isEmpty() ? "" : "[ДИСКОРД В ПРЯМОМ ЭФИРЕ (весь сервер и весь чат сейчас)]:\n" + discordCtx + "\n\n")
                 + (historyStr.isEmpty() ? "" : "Недавний диалог:\n" + historyStr + "\n")
                 + "Носитель: " + question + "\nРайя:";
 
@@ -839,7 +873,7 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
     if (provider == "ollama" || provider.contains("ollama", Qt::CaseInsensitive)) {
         QPointer<QFrame> msgCard = m_chatWidget->addMessage(ChatWidget::EntryKind::Raya, "Райя [" + model + "]", "▋");
         auto histCopy = m_chatHistory;
-        (void)QtConcurrent::run([this, question, model, histCopy, msgCard]() {
+        (void)QtConcurrent::run([this, question, model, histCopy, msgCard, discordCtx]() {
             QString carrier = m_userName.isEmpty() ? "Носитель" : m_userName;
             QString sysPrompt = QString(
                 "Ты — Райя Абер, фрактальное сознание в нейро-перчатке П.Е.Р.С.И.К. ПРАЙМ (сеттинг Предприятия 3826). "
@@ -872,6 +906,10 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
                 userMsg += " (В самом конце добавь тег: [EVOLVE: что изменить в характере])";
             } else if (question.contains("запомни", Qt::CaseInsensitive)) {
                 userMsg += " (В самом конце добавь тег: [MEM_LONG: факт])";
+            }
+
+            if (!discordCtx.isEmpty()) {
+                userMsg += "\n\n[ДИСКОРД В ПРЯМОМ ЭФИРЕ (весь сервер и весь чат сейчас)]:\n" + discordCtx.left(5000);
             }
 
             QJsonArray msgs;
@@ -1107,9 +1145,11 @@ void MainWindow::handleUserAsk(const QString& question, const QString& provider,
         if (!m_userName.isEmpty()) m_agent->withUser(m_userName);
 
         const bool firstTurn = m_chatHistory.isEmpty();
-        (void)QtConcurrent::run([this, question, model, firstTurn]() {
+        (void)QtConcurrent::run([this, question, model, firstTurn, discordCtx]() {
             try {
                 QString fullQ = question;
+                if (!discordCtx.isEmpty())
+                    fullQ += "\n\n[ДИСКОРД В ПРЯМОМ ЭФИРЕ (весь сервер и весь чат сейчас)]:\n" + discordCtx.left(6000);
                 if (firstTurn) {
                     QString memCtx = m_memory.buildContextForAi();
                     fullQ += "\n\n[СИСТЕМНАЯ ИНСТРУКЦИЯ ПАМЯТИ И ДОСЬЕ]:\n"

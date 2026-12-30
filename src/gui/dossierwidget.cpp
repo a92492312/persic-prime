@@ -3,6 +3,63 @@
 #include "ai/memory.h"
 #include <QFrame>
 #include <QSplitter>
+#include <QDir>
+#include <QFileInfo>
+#include <QPixmap>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRegularExpression>
+#include <QMouseEvent>
+#include <QDialog>
+#include <QTextBrowser>
+#include <QTimer>
+#include <functional>
+
+namespace {
+class ClickableFrame : public QFrame {
+public:
+    explicit ClickableFrame(QWidget* parent = nullptr) : QFrame(parent) {}
+    std::function<void()> onClick;
+protected:
+    void mousePressEvent(QMouseEvent* e) override {
+        // Открываем окно отложенно: иначе вложенный event loop диалога может
+        // перестроить карточки и удалить этот виджет прямо во время обработки клика.
+        e->accept();
+        auto cb = onClick;
+        if (cb) QTimer::singleShot(0, this, [cb]() { cb(); });
+    }
+};
+
+QPixmap makeAvatarPixmap(const QString& path, const QString& name, int size = 44) {
+    QPixmap src;
+    if (!path.isEmpty() && QFileInfo::exists(path)) src.load(path);
+    QPixmap out(size, size);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath clip;
+    clip.addEllipse(0, 0, size, size);
+    p.setClipPath(clip);
+    if (!src.isNull()) {
+        QPixmap scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        p.drawPixmap((size - scaled.width()) / 2, (size - scaled.height()) / 2, scaled);
+    } else {
+        static const char* palette[] = { "#FF9E3B", "#22D3EE", "#A78BFA", "#34D399", "#FB7185", "#FACC15", "#38BDF8" };
+        uint h = 0;
+        for (const QChar& ch : name) h = h * 31 + ch.unicode();
+        p.fillRect(0, 0, size, size, QColor(palette[h % 7]));
+        p.setPen(QColor("#04101F"));
+        QFont f = p.font();
+        f.setBold(true);
+        f.setPixelSize(size * 0.48);
+        p.setFont(f);
+        const QString initial = name.trimmed().isEmpty() ? QStringLiteral("?") : name.trimmed().left(1).toUpper();
+        p.drawText(QRect(0, 0, size, size), Qt::AlignCenter, initial);
+    }
+    p.end();
+    return out;
+}
+}
 
 DossierWidget::DossierWidget(Soul& soul, Memory* memory)
     : m_soul(soul), m_memory(memory)
@@ -112,48 +169,168 @@ void DossierWidget::refreshCards() {
         return;
     }
 
+    static const QRegularExpression idRe(QStringLiteral(R"(ID\s+(\d{5,}))"));
+    const QString avatarDir = QDir::homePath() + QStringLiteral("/.persic_prime/avatars");
+
     for (const auto& c : list) {
+        // Аватар/фото: ищем Discord-ID в приметах и локально закешированный файл
+        QString avatarPath;
+        const auto match = idRe.match(c.notes);
+        if (match.hasMatch()) {
+            const QString cand = avatarDir + "/" + match.captured(1) + ".png";
+            if (QFileInfo::exists(cand)) avatarPath = cand;
+        }
+
         auto* card = new QFrame;
         card->setObjectName("DossierCard");
         card->setStyleSheet(
-            "QFrame#DossierCard { background-color: #081830; border: 1px solid #174B73; border-left: 4px solid #FF9E3B; }"
+            "QFrame#DossierCard { background-color: #081830; border: 1px solid #174B73; border-left: 4px solid #FF9E3B; border-radius: 8px; }"
         );
         auto* cl = new QVBoxLayout(card);
-        cl->setContentsMargins(12, 10, 12, 10);
+        cl->setContentsMargins(10, 8, 10, 8);
         cl->setSpacing(6);
 
-        auto* top = new QHBoxLayout;
-        auto* nameLbl = new QLabel("◈ " + c.name.toUpper());
-        nameLbl->setStyleSheet("color: #FF9E3B; font-weight: bold; font-size: 13px; letter-spacing: 1px; background: transparent;");
-        auto* roleLbl = new QLabel("[" + c.role + "]");
-        roleLbl->setStyleSheet("color: #00F0FF; font-size: 11px; background: transparent;");
-        auto* trustLbl = new QLabel("ДОВЕРИЕ: " + c.trust);
-        trustLbl->setStyleSheet("color: #00E5CC; font-size: 10px; background: transparent;");
-        auto* delBtn = new QPushButton("✕");
-        delBtn->setFixedSize(22, 20);
-        delBtn->setStyleSheet("QPushButton { background: transparent; color: #FF4A4A; border: 1px solid #552222; padding: 0; } QPushButton:hover { border-color: #FF4A4A; }");
+        // Кликабельная шапка: аватар + только имя (свёрнутый вид)
+        auto* header = new ClickableFrame;
+        header->setCursor(Qt::PointingHandCursor);
+        header->setStyleSheet("background: transparent; border: none;");
+        auto* top = new QHBoxLayout(header);
+        top->setContentsMargins(2, 2, 2, 2);
+        top->setSpacing(10);
 
+        auto* avatarLbl = new QLabel;
+        avatarLbl->setFixedSize(44, 44);
+        avatarLbl->setPixmap(makeAvatarPixmap(avatarPath, c.name));
+        avatarLbl->setStyleSheet("background: transparent; border: none;");
+
+        auto* nameLbl = new QLabel(c.name);
+        nameLbl->setStyleSheet("color: #FF9E3B; font-weight: bold; font-size: 13px; letter-spacing: 0.5px; background: transparent; border: none;");
+        auto* arrowLbl = new QLabel("▸");
+        arrowLbl->setStyleSheet("color: #5E84A8; font-size: 12px; background: transparent; border: none;");
+
+        top->addWidget(avatarLbl);
         top->addWidget(nameLbl);
-        top->addWidget(roleLbl);
         top->addStretch();
-        top->addWidget(trustLbl);
-        top->addWidget(delBtn);
-        cl->addLayout(top);
+        top->addWidget(arrowLbl);
+        cl->addWidget(header);
 
-        auto* notesLbl = new QLabel(c.notes.isEmpty() ? "Нет дополнительных записей." : c.notes);
-        notesLbl->setWordWrap(true);
-        notesLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        notesLbl->setStyleSheet("color: #D4E6F8; font-size: 12px; background: transparent;");
-        cl->addWidget(notesLbl);
+        // По нажатию открывается отдельное окно «Личное дело / Заявление»
+        const QString personName = c.name;
+        const QString personRole = c.role;
+        const QString personTrust = c.trust;
+        const QString personNotes = c.notes;
+        const QString personLastSeen = c.lastSeen;
+        const QString personAvatar = avatarPath;
+        header->onClick = [this, personName, personRole, personTrust, personNotes, personLastSeen, personAvatar]() {
+            QDialog dlg(this);
+            dlg.setWindowTitle("Личное дело · " + personName);
+            dlg.resize(640, 680);
+            dlg.setStyleSheet(
+                "QDialog { background-color: #050A16; color: #DCEBFA; }"
+                "QLabel { color: #DCEBFA; background: transparent; border: none; }"
+                "QTextBrowser { background-color: #081830; color: #DCEBFA; border: 1px solid #174B73; border-radius: 8px; padding: 8px; font-size: 12px; }"
+                "QPushButton { border-radius: 8px; padding: 8px 16px; font-weight: bold; font-size: 12px; }"
+            );
+            auto* root = new QVBoxLayout(&dlg);
+            root->setContentsMargins(18, 14, 18, 14);
+            root->setSpacing(10);
 
-        auto* footLbl = new QLabel("ПОСЛЕДНЯЯ ПРОВЕРКА: " + c.lastSeen);
-        footLbl->setStyleSheet("color: #5E84A8; font-size: 9px; background: transparent;");
-        cl->addWidget(footLbl);
+            auto* title = new QLabel(QStringLiteral("ЗАЯВЛЕНИЕ"));
+            title->setStyleSheet("color: #00F0FF; font-size: 15px; font-weight: bold; letter-spacing: 1.5px;");
+            title->setAlignment(Qt::AlignCenter);
+            root->addWidget(title);
 
-        QString personName = c.name;
-        connect(delBtn, &QPushButton::clicked, this, [this, personName]() {
-            if (m_memory) { m_memory->removeCard(personName); refreshCards(); }
-        });
+            auto* head = new QHBoxLayout;
+            head->setSpacing(16);
+            auto* photo = new QLabel;
+            photo->setFixedSize(96, 96);
+            photo->setPixmap(makeAvatarPixmap(personAvatar, personName, 96));
+            head->addWidget(photo, 0, Qt::AlignTop);
+
+            auto* form = new QVBoxLayout;
+            form->setSpacing(4);
+            auto* nameBig = new QLabel(personName);
+            nameBig->setWordWrap(true);
+            nameBig->setStyleSheet("color: #FF9E3B; font-size: 17px; font-weight: bold;");
+            auto* roleSm = new QLabel(personRole.isEmpty() ? QStringLiteral("—") : personRole);
+            roleSm->setWordWrap(true);
+            roleSm->setStyleSheet("color: #00F0FF; font-size: 12px;");
+            auto* trustSm = new QLabel("Доверие: " + (personTrust.isEmpty() ? QStringLiteral("—") : personTrust));
+            trustSm->setStyleSheet("color: #00E5CC; font-size: 11px;");
+            form->addWidget(nameBig);
+            form->addWidget(roleSm);
+            form->addWidget(trustSm);
+            form->addStretch();
+            head->addLayout(form, 1);
+            root->addLayout(head);
+
+            // Разделяем: служебные данные (Discord, роли, даты) — наверх мелким шрифтом,
+            // в основном поле остаются только факты (анализ и ручные заметки).
+            QStringList metaParts;
+            QString cleanNotes;
+            {
+                QStringList seen;
+                const QStringList raw = personNotes.split(QRegularExpression(QStringLiteral("[\\n•]+")), Qt::SkipEmptyParts);
+                for (QString line : raw) {
+                    line = line.trimmed();
+                    if (line.isEmpty()) continue;
+                    if (line.startsWith(QStringLiteral("Discord:"))) {
+                        const QString v = line.mid(8).trimmed();
+                        if (!v.isEmpty() && !metaParts.contains(v)) metaParts << v;
+                        continue;
+                    }
+                    if (line.startsWith(QStringLiteral("ОСОБЫЕ ПРИМЕТЫ:"))) {
+                        QString body = line.mid(QStringLiteral("ОСОБЫЕ ПРИМЕТЫ:").size()).trimmed();
+                        for (QString part : body.split(';', Qt::SkipEmptyParts)) {
+                            part = part.trimmed();
+                            // оставляем только постоянные факты, статус/активность/голос — шум
+                            if (part.startsWith(QStringLiteral("роли:")) || part.startsWith(QStringLiteral("аккаунт создан:"))
+                                || part == QStringLiteral("бустер сервера")) {
+                                if (!part.isEmpty() && !metaParts.contains(part)) metaParts << part;
+                            }
+                        }
+                        continue;
+                    }
+                    if (line.startsWith(QStringLiteral("АНАЛИЗ:"))) continue; // анализ убран
+                    if (seen.contains(line, Qt::CaseInsensitive)) continue;
+                    seen << line;
+                    cleanNotes += "• " + line + "\n";
+                }
+                if (cleanNotes.size() > 1200) cleanNotes = cleanNotes.left(1200) + "…";
+                cleanNotes = cleanNotes.trimmed();
+            }
+            if (!metaParts.isEmpty()) {
+                auto* metaLbl = new QLabel(metaParts.join(QStringLiteral(" · ")));
+                metaLbl->setWordWrap(true);
+                metaLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                metaLbl->setStyleSheet("color: #7C99BC; font-size: 10px; background: transparent;");
+                root->addWidget(metaLbl);
+            }
+
+            auto* notesBox = new QTextBrowser;
+            notesBox->setOpenExternalLinks(false);
+            notesBox->setPlainText(cleanNotes.isEmpty() ? QStringLiteral("Нет дополнительных записей.") : cleanNotes);
+            root->addWidget(notesBox, 1);
+
+            auto* btnRow = new QHBoxLayout;
+            auto* delBtn = new QPushButton("✕ УДАЛИТЬ КАРТОЧКУ");
+            delBtn->setCursor(Qt::PointingHandCursor);
+            delBtn->setStyleSheet("QPushButton { background: #2A0E12; color: #FF6B6B; border: 1px solid #8A2E2E; } QPushButton:hover { border-color: #FF4A4A; }");
+            auto* closeBtn = new QPushButton("ЗАКРЫТЬ");
+            closeBtn->setCursor(Qt::PointingHandCursor);
+            closeBtn->setStyleSheet("QPushButton { background: #22D3EE; color: #04101F; border: none; } QPushButton:hover { background: #38BDF8; }");
+            btnRow->addWidget(delBtn);
+            btnRow->addStretch();
+            btnRow->addWidget(closeBtn);
+            root->addLayout(btnRow);
+
+            connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+            connect(delBtn, &QPushButton::clicked, &dlg, [this, &dlg, personName]() {
+                if (m_memory) { m_memory->removeCard(personName); refreshCards(); }
+                dlg.accept();
+            });
+            dlg.exec();
+        };
 
         m_cardsLayout->insertWidget(m_cardsLayout->count() - 1, card);
     }

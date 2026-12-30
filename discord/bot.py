@@ -666,6 +666,490 @@ def should_warn(user_id: int) -> bool:
     return True
 
 
+# ---------- Живое зеркало Discord -> ядро Райи (GUI вкладка DISCORD + контекст) ----------
+_MIRROR_SESSION = None
+
+
+async def _mirror_post(payload: dict, timeout_s: float = 30.0):
+    """Отправляет событие Discord в мост Райи (порт 8765). Тихо игнорирует обрывы."""
+    global _MIRROR_SESSION
+    last_err = None
+    for attempt in range(2):
+        try:
+            if _MIRROR_SESSION is None or _MIRROR_SESSION.closed:
+                _MIRROR_SESSION = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_s))
+            headers = {"Content-Type": "application/json", "X-Raya-Pin": PIN}
+            async with _MIRROR_SESSION.post(f"{PC_URL}/api/discord/mirror", json=payload, headers=headers) as resp:
+                body = await resp.text()
+                if resp.status != 200:
+                    print(f"[MIRROR] HTTP {resp.status} для типа {payload.get('type')}: {body[:200]}", flush=True)
+                return resp.status == 200
+        except Exception as e:
+            last_err = e
+            try:
+                if _MIRROR_SESSION is not None and not _MIRROR_SESSION.closed:
+                    await _MIRROR_SESSION.close()
+            except Exception:
+                pass
+            _MIRROR_SESSION = None
+            if attempt == 0:
+                await asyncio.sleep(1.5)
+    print(f"[MIRROR] Ошибка отправки типа {payload.get('type')}: {type(last_err).__name__}: {last_err}", flush=True)
+    return False
+
+
+def _mirror_msg_payload(message: discord.Message) -> dict:
+    is_dm = isinstance(message.channel, discord.DMChannel)
+    guild = message.guild
+    atts = [a.filename for a in getattr(message, "attachments", []) or []]
+    mentions = [str(u.id) for u in (getattr(message, "mentions", None) or [])]
+    reply_to = ""
+    try:
+        ref = getattr(message, "reference", None)
+        resolved = getattr(ref, "resolved", None) if ref else None
+        if resolved is not None and getattr(resolved, "author", None) is not None:
+            reply_to = str(resolved.author.id)
+    except Exception:
+        reply_to = ""
+    try:
+        is_owner_msg = str(message.author.id) in _env_owner_ids() or str(message.author.id) in OWNER_IDS
+        if not is_owner_msg and getattr(message, "webhook_id", None) and getattr(message.author, "display_name", "") == "Носитель":
+            is_owner_msg = True
+    except Exception:
+        is_owner_msg = False
+    return {
+        "id": str(message.id),
+        "owner": is_owner_msg,
+        "mentions": mentions,
+        "reply_to": reply_to,
+        "guild_id": str(guild.id) if guild else "dm",
+        "guild_name": guild.name if guild else "",
+        "channel_id": str(message.channel.id),
+        "channel_name": getattr(message.channel, "name", "Личные сообщения") if not is_dm else "Личные сообщения",
+        "author_id": str(message.author.id),
+        "author_name": message.author.display_name,
+        "author_tag": str(message.author),
+        "author_bot": bool(getattr(message.author, "bot", False)),
+        "content": (message.content or "")[:2000],
+        "attachments": ", ".join(atts)[:500],
+        "dm": is_dm,
+        "ts": int(message.created_at.timestamp() * 1000),
+        "edited": False,
+        "deleted": False,
+    }
+
+
+def _mirror_channel_type(ch: discord.abc.GuildChannel) -> str:
+    if isinstance(ch, discord.CategoryChannel):
+        return "category"
+    if isinstance(ch, (discord.VoiceChannel, discord.StageChannel)):
+        return "voice"
+    if isinstance(ch, discord.ForumChannel):
+        return "forum"
+    return "text"
+
+
+def _build_server_snapshot(bot: commands.Bot) -> dict:
+    guilds = []
+    for g in bot.guilds:
+        channels = []
+        try:
+            for ch in sorted(g.channels, key=lambda c: (str(getattr(c, "category_id", "") or ""), getattr(c, "position", 0))):
+                channels.append({
+                    "id": str(ch.id),
+                    "name": ch.name,
+                    "type": _mirror_channel_type(ch),
+                    "position": getattr(ch, "position", 0),
+                    "category": ch.category.name if getattr(ch, "category", None) else "",
+                    "topic": (getattr(ch, "topic", "") or "")[:300],
+                    "nsfw": bool(getattr(ch, "nsfw", False)),
+                    "slowmode": int(getattr(ch, "slowmode_delay", 0) or 0),
+                })
+        except Exception:
+            pass
+        roles = []
+        try:
+            for r in sorted(g.roles, key=lambda r: r.position, reverse=True):
+                roles.append({
+                    "id": str(r.id),
+                    "name": r.name,
+                    "position": r.position,
+                    "color": str(r.color),
+                    "members": len(r.members) if r.members else 0,
+                })
+        except Exception:
+            pass
+        members = []
+        try:
+            for m in g.members[:500]:
+                try:
+                    m_roles = [r.name for r in getattr(m, "roles", []) if getattr(r, "name", "") and r.name != "@everyone"]
+                except Exception:
+                    m_roles = []
+                try:
+                    m_voice = m.voice.channel.name if getattr(m, "voice", None) and getattr(m.voice, "channel", None) else ""
+                except Exception:
+                    m_voice = ""
+                try:
+                    m_activity = str(m.activity) if getattr(m, "activity", None) else ""
+                except Exception:
+                    m_activity = ""
+                members.append({
+                    "id": str(m.id),
+                    "name": str(m),
+                    "display": m.display_name,
+                    "nick": str(getattr(m, "nick", "") or ""),
+                    "global_name": str(getattr(m, "global_name", "") or ""),
+                    "bot": bool(m.bot),
+                    "status": str(getattr(getattr(m, "status", None), "name", "") or ""),
+                    "activity": m_activity[:80],
+                    "voice": m_voice,
+                    "top_role": m.top_role.name if getattr(m, "top_role", None) else "",
+                    "roles": m_roles[:20],
+                    "avatar": m.display_avatar.url if getattr(m, "display_avatar", None) else "",
+                    "created": m.created_at.strftime("%d.%m.%Y") if getattr(m, "created_at", None) else "",
+                    "joined": m.joined_at.strftime("%d.%m.%Y") if getattr(m, "joined_at", None) else "",
+                    "boosting": bool(getattr(m, "premium_since", None)),
+                })
+        except Exception:
+            pass
+        guilds.append({
+            "id": str(g.id),
+            "name": g.name,
+            "description": (g.description or "")[:400],
+            "owner": str(g.owner) if g.owner else "",
+            "member_count": int(getattr(g, "member_count", len(g.members)) or len(g.members)),
+            "created": g.created_at.strftime("%d.%m.%Y") if getattr(g, "created_at", None) else "",
+            "icon": g.icon.url if g.icon else "",
+            "channels": channels,
+            "roles": roles,
+            "members": members,
+        })
+    return {
+        "bot": str(bot.user) if bot.user else "",
+        "bot_id": str(bot.user.id) if bot.user else "",
+        "owners": [str(x) for x in sorted(_owner_ids_for(bot))],
+        "guilds": guilds,
+        "ts": int(time.time() * 1000),
+    }
+
+
+async def _cache_avatar_files(snap: dict):
+    """Скачивает аватарки участников в ~/.persic_prime/avatars/<id>.png для GUI-картотеки."""
+    avdir = os.path.join(os.path.expanduser("~"), ".persic_prime", "avatars")
+    try:
+        os.makedirs(avdir, exist_ok=True)
+    except Exception:
+        return
+    todo = []
+    for g in snap.get("guilds", []) or []:
+        for m in g.get("members", []) or []:
+            uid = str(m.get("id") or "")
+            url = str(m.get("avatar") or "")
+            if not uid or not url:
+                continue
+            dst = os.path.join(avdir, uid + ".png")
+            if not os.path.exists(dst) or os.path.getsize(dst) == 0:
+                todo.append((uid, url, dst))
+    if not todo:
+        return
+    timeout = aiohttp.ClientTimeout(total=15)
+    sem = asyncio.Semaphore(4)
+
+    async def one(session, uid, url, dst):
+        async with sem:
+            try:
+                async with session.get(url) as resp:
+                    if resp.status != 200:
+                        return
+                    data = await resp.read()
+                if not data:
+                    return
+                tmp = dst + ".tmp"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, dst)
+            except Exception:
+                pass
+
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            await asyncio.gather(*[one(session, u, url, dst) for (u, url, dst) in todo[:400]])
+    except Exception as e:
+        print(f"[AVATAR] Ошибка кеширования аватарок: {type(e).__name__}: {e}", flush=True)
+
+
+def _save_server_snapshot_file(snap: dict):
+    """Пишет снимок сервера в общий файл для GUI (большой POST через loopback может зависать)."""
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".persic_prime")
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, "discord_server.json.tmp")
+        dst = os.path.join(d, "discord_server.json")
+        payload = {"type": "server", **snap}
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, dst)
+        return True
+    except Exception as e:
+        print(f"[MIRROR] Не удалось записать discord_server.json: {e}", flush=True)
+        return False
+
+
+async def _mirror_post_chunked(payload: dict):
+    """Отправляет batch небольшими порциями, чтобы не упираться в лимит больших POST."""
+    items = payload.get("messages") or []
+    if payload.get("type") != "batch" or len(items) <= 6:
+        return await _mirror_post(payload)
+    ok_all = True
+    chunk, size = [], 0
+    for it in items:
+        cur = len(json.dumps(it, ensure_ascii=False).encode("utf-8"))
+        if chunk and size + cur > 6000:
+            ok_all = await _mirror_post({"type": "batch", "messages": chunk}) and ok_all
+            chunk, size = [], 0
+        chunk.append(it)
+        size += cur
+    if chunk:
+        ok_all = await _mirror_post({"type": "batch", "messages": chunk}) and ok_all
+    return ok_all
+
+
+async def _mirror_server_loop(bot: commands.Bot):
+    backfilled = False
+    while True:
+        try:
+            snap = _build_server_snapshot(bot)
+            try:
+                await _cache_avatar_files(snap)
+            except Exception as e:
+                print(f"[AVATAR] Ошибка: {type(e).__name__}: {e}", flush=True)
+            saved = _save_server_snapshot_file(snap)
+            if not saved:
+                ok = await _mirror_post({"type": "server", **snap})
+                if not ok:
+                    print(f"[MIRROR] Снимок сервера не доставлен (гильдий: {len(snap.get('guilds', []))})", flush=True)
+        except Exception as e:
+            print(f"[MIRROR] Ошибка снимка сервера: {type(e).__name__}: {e}", flush=True)
+        if not backfilled:
+            backfilled = True
+            for g in bot.guilds:
+                for ch in g.text_channels[:40]:
+                    try:
+                        if not ch.permissions_for(g.me).read_message_history:
+                            continue
+                        history = [m async for m in ch.history(limit=25)]
+                        history.reverse()
+                        items = [_mirror_msg_payload(m) for m in history]
+                        if items:
+                            await _mirror_post_chunked({"type": "batch", "messages": items})
+                    except Exception as e:
+                        print(f"[MIRROR] Не удалось загрузить историю #{ch.name}: {e}", flush=True)
+        await asyncio.sleep(45)
+
+
+# ---------- Команды из GUI-вкладки DISCORD (управление через права бота) ----------
+DISCORD_CMD_QUEUE = os.path.join(os.path.expanduser("~"), ".persic_prime", "discord_cmd_queue.json")
+DISCORD_CMD_RESULTS = os.path.join(os.path.expanduser("~"), ".persic_prime", "discord_cmd_results.json")
+_DISCORD_CMD_LOCK = asyncio.Lock()
+
+
+def _load_json_file(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _save_json_file(path, data):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+async def _exec_discord_cmd(bot, cmd: dict) -> str:
+    action = str(cmd.get("action", "")).strip()
+    channel_id = str(cmd.get("channel_id", "")).strip()
+    guild_id = str(cmd.get("guild_id", "")).strip()
+    text = str(cmd.get("text", ""))
+    channel = None
+    guild = None
+    if channel_id:
+        try:
+            channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
+        except Exception:
+            channel = None
+    if channel is not None:
+        guild = getattr(channel, "guild", None)
+    if guild is None and guild_id:
+        guild = bot.get_guild(int(guild_id))
+
+    def perms(ch):
+        try:
+            return ch.permissions_for(ch.guild.me)
+        except Exception:
+            return None
+
+    try:
+        if action == "send_message":
+            if channel is None or not hasattr(channel, "send"):
+                return "❌ Канал не найден"
+            p = perms(channel)
+            if p is not None and not p.send_messages:
+                return f"⛔ Нет права писать в #{getattr(channel, 'name', channel_id)}"
+            if not text.strip():
+                return "❌ Пустой текст"
+            if cmd.get("as_owner") and guild is not None and p is not None and p.manage_webhooks:
+                owner_id = next(iter(sorted(_env_owner_ids() | set(OWNER_IDS))), None)
+                if owner_id:
+                    try:
+                        hooks = await channel.webhooks()
+                        wh = next((h for h in hooks if h.name == "Райя · Носитель"), None)
+                        if wh is None and p is not None and p.manage_webhooks:
+                            wh = await channel.create_webhook(name="Райя · Носитель")
+                        if wh is not None:
+                            avatar = None
+                            try:
+                                member = guild.get_member(owner_id) or await guild.fetch_member(owner_id)
+                                avatar = member.display_avatar.url
+                            except Exception:
+                                pass
+                            await wh.send(content=text[:2000], username="Носитель", avatar_url=avatar)
+                            return f"✔ Отправлено как Носитель в #{getattr(channel, 'name', channel_id)}"
+                    except Exception as e:
+                        print(f"[GUI-CMD] webhook не сработал, fallback: {type(e).__name__}: {e}", flush=True)
+                await channel.send("**Носитель:** " + text[:2000])
+                return f"✔ Отправлено от Носителя в #{getattr(channel, 'name', channel_id)}"
+            await channel.send(text[:2000])
+            return f"✔ Отправлено в #{getattr(channel, 'name', channel_id)}"
+
+        if action == "delete_message":
+            mid = str(cmd.get("message_id", "") or text).strip()
+            if channel is None or not mid.isdigit():
+                return "❌ Нужен выбранный канал и ID сообщения"
+            p = perms(channel)
+            if p is not None and not p.manage_messages:
+                return "⛔ Нет права управлять сообщениями"
+            msg = await channel.fetch_message(int(mid))
+            await msg.delete()
+            return f"🗑 Сообщение {mid} удалено"
+
+        if action == "purge":
+            if channel is None:
+                return "❌ Выбери канал"
+            n = int(cmd.get("count") or 10)
+            n = max(1, min(n, 100))
+            p = perms(channel)
+            if p is not None and not p.manage_messages:
+                return "⛔ Нет права управлять сообщениями"
+            deleted = await channel.purge(limit=n)
+            return f"🧹 Удалено сообщений: {len(deleted)}"
+
+        if action == "create_channel":
+            if guild is None:
+                return "❌ Не выбран сервер"
+            p = guild.me.guild_permissions if guild.me else None
+            if p is not None and not p.manage_channels:
+                return "⛔ Нет права управлять каналами"
+            name = (text.strip() or "new-channel")[:100]
+            kind = str(cmd.get("kind", "text"))
+            if kind == "voice":
+                ch = await guild.create_voice_channel(name)
+            elif kind == "category":
+                ch = await guild.create_category(name)
+            else:
+                ch = await guild.create_text_channel(name)
+            return f"✔ Создан канал {ch.mention if hasattr(ch, 'mention') else ch.name}"
+
+        if action == "rename_channel":
+            if channel is None:
+                return "❌ Выбери канал"
+            p = perms(channel)
+            if p is not None and not p.manage_channels:
+                return "⛔ Нет права управлять каналами"
+            new_name = text.strip()[:100]
+            if not new_name:
+                return "❌ Пустое имя"
+            await channel.edit(name=new_name)
+            return f"✔ Канал переименован в {new_name}"
+
+        if action == "delete_channel":
+            if channel is None:
+                return "❌ Выбери канал"
+            p = perms(channel)
+            if p is not None and not p.manage_channels:
+                return "⛔ Нет права управлять каналами"
+            nm = getattr(channel, "name", channel_id)
+            await channel.delete()
+            return f"🗑 Канал #{nm} удалён"
+
+        if action == "edit_topic":
+            if channel is None or not hasattr(channel, "edit"):
+                return "❌ Выбери текстовый канал"
+            p = perms(channel)
+            if p is not None and not p.manage_channels:
+                return "⛔ Нет права управлять каналами"
+            await channel.edit(topic=text.strip()[:1024])
+            return "✔ Тема канала обновлена"
+
+        if action == "kick_member":
+            if guild is None:
+                return "❌ Не выбран сервер"
+            p = guild.me.guild_permissions if guild.me else None
+            if p is not None and not p.kick_members:
+                return "⛔ Нет права исключать участников"
+            parts = text.split(maxsplit=1)
+            if not parts:
+                return "❌ Укажи ID участника"
+            member = guild.get_member(int(parts[0])) or await guild.fetch_member(int(parts[0]))
+            reason = parts[1] if len(parts) > 1 else "Команда из GUI Райи"
+            await member.kick(reason=reason)
+            return f"👢 Участник {member} исключён"
+
+        if action == "my_perms":
+            if channel is None:
+                return "❌ Выбери канал"
+            p = perms(channel)
+            if p is None:
+                return "❌ Нет доступа к правам"
+            names = [n for n in ("send_messages", "manage_messages", "manage_channels", "manage_roles", "manage_guild", "kick_members", "ban_members", "manage_webhooks", "read_message_history") if getattr(p, n, False)]
+            return f"Права Райи в #{getattr(channel, 'name', channel_id)}: " + (", ".join(names) if names else "только чтение")
+
+        return f"❌ Неизвестная команда: {action}"
+    except discord.Forbidden:
+        return "⛔ Discord запретил действие: у Райи нет нужного права на канале/сервере"
+    except Exception as e:
+        return f"⚠ Ошибка: {type(e).__name__}: {e}"
+
+
+async def discord_cmd_loop(bot):
+    while True:
+        try:
+            async with _DISCORD_CMD_LOCK:
+                q = _load_json_file(DISCORD_CMD_QUEUE, {"commands": []})
+                cmds = q.get("commands", []) if isinstance(q, dict) else []
+                if cmds:
+                    _save_json_file(DISCORD_CMD_QUEUE, {"commands": []})
+                    results = _load_json_file(DISCORD_CMD_RESULTS, {"results": []})
+                    if not isinstance(results, dict) or not isinstance(results.get("results"), list):
+                        results = {"results": []}
+                    for cmd in cmds[:20]:
+                        res = await _exec_discord_cmd(bot, cmd if isinstance(cmd, dict) else {})
+                        results["results"].append({"id": cmd.get("id", ""), "result": res, "ts": int(time.time() * 1000)})
+                        print(f"[GUI-CMD] {cmd.get('action')}: {res}", flush=True)
+                    results["results"] = results["results"][-80:]
+                    _save_json_file(DISCORD_CMD_RESULTS, results)
+        except Exception as e:
+            print(f"[GUI-CMD] Ошибка цикла команд: {type(e).__name__}: {e}", flush=True)
+        await asyncio.sleep(1.5)
+
+
 # ---------- Кеш ответов ----------
 _CACHE_TTL = 300.0
 _CACHE_MAX = 200
@@ -693,17 +1177,33 @@ def cache_put(key, ans: str):
         _ANSWER_CACHE.popitem(last=False)
 
 
+_LIVE_Q_RE = re.compile(r"чат|сервер|дискорд|discord|написал|пишут|сообщен|канал|участник|онлайн|лент", re.IGNORECASE)
+
+
 async def ask_raya_core(user_name: str, question: str, is_owner: bool = False, context: str = "") -> str:
     ctx_hash = hashlib.sha1(context.encode("utf-8")).hexdigest()[:12] if context else ""
     key = (user_name.strip().lower(), question.strip().lower(), is_owner, ctx_hash)
-    cached = cache_get(key)
+    cached = None if _LIVE_Q_RE.search(question or "") else cache_get(key)
     if cached is not None:
         print(f"[RAYA:CACHE] {user_name}: {question[:80]!r}", flush=True)
         return cached
+    # Общий короткий кеш по нормализованному вопросу (защита от спама с разных аккаунтов)
+    norm_q = _norm_text(question)
+    now = time.time()
+    if norm_q and len(norm_q) >= 3:
+        short = _SHORT_QA.get(norm_q)
+        if short and now - short[0] < 20.0:
+            print(f"[RAYA:CACHE:SPAM] {user_name}: {question[:80]!r}", flush=True)
+            return short[1]
     try:
         ans = await _ask_raya_core(user_name, question, is_owner, context)
         if not ans.startswith("⚠"):
             cache_put(key, ans)
+            if norm_q and len(norm_q) >= 3:
+                _SHORT_QA[norm_q] = (now, ans)
+                if len(_SHORT_QA) > 500:
+                    for k in list(_SHORT_QA)[:200]:
+                        _SHORT_QA.pop(k, None)
         print(f"[RAYA] {user_name} (owner={is_owner}): {question[:80]!r} -> {ans[:80]!r}", flush=True)
         return ans
     except Exception as e:
@@ -731,7 +1231,7 @@ async def _ask_raya_core(user_name: str, question: str, is_owner: bool = False, 
         "Content-Type": "application/json",
         "X-Raya-Pin": PIN,
     }
-    timeout = aiohttp.ClientTimeout(total=180)
+    timeout = aiohttp.ClientTimeout(total=600)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(f"{PC_URL}/api/chat", json=payload, headers=headers) as resp:
             if resp.status != 200:
@@ -757,6 +1257,105 @@ async def send_long(target, text: str, reply: bool = False):
 OWNER_IDS = set()
 _SEEN_MESSAGE_IDS = []
 _SEEN_MAX = 500
+_SPAM_HISTORY = {}   # (author_id, channel_id) -> [timestamps]
+_SPAM_USER_HISTORY = {}  # author_id -> [timestamps] (по всем каналам)
+_SPAM_LAST_TEXT = {} # (author_id, channel_id) -> (norm_text, ts, count)
+_SPAM_MUTE_UNTIL = {}  # author_id -> ts (полный игнор после флуда)
+_SPAM_WINDOW_S = 10.0
+_SPAM_MAX_MSGS = 4
+_SPAM_USER_MAX_MSGS = 6
+_SPAM_DUP_S = 60.0
+_SPAM_MUTE_S = 60.0
+
+# Жёсткий лимит на ДОРОГИЕ запросы к LLM (не важно, сколько насообщений)
+_AI_CALLS = {}       # uid -> [timestamps]
+_AI_LAST_TEXT = {}   # uid -> (norm_text, ts)
+_AI_MUTED_UNTIL = {} # uid -> ts
+_AI_MAX_PER_15S = 2
+_AI_MAX_PER_300S = 8
+_AI_DUP_S = 120.0
+_AI_MUTE_S = 60.0
+_SHORT_QA = {}       # norm_question -> (ts, answer) — общий кеш против спама одинаковыми вопросами
+
+
+def _norm_text(text: str) -> str:
+    t = re.sub(r"[^\wа-яё]+", "", (text or "").lower())
+    t = re.sub(r"\d+$", "", t)
+    return t
+
+
+def _is_spam(message) -> bool:
+    """Антиспам: не более 4 сообщений за 10 сек, 6 за 10 сек по всем каналам,
+    повтор одинакового текста 2 раза за 60 сек и мьют после срабатывания."""
+    try:
+        if message.author.bot:
+            return False
+        now = time.time()
+        uid = str(message.author.id)
+        if _SPAM_MUTE_UNTIL.get(uid, 0) > now:
+            return True
+        key = (uid, str(message.channel.id))
+        arr = [t for t in _SPAM_HISTORY.get(key, []) if now - t < _SPAM_WINDOW_S]
+        arr.append(now)
+        _SPAM_HISTORY[key] = arr
+        uarr = [t for t in _SPAM_USER_HISTORY.get(uid, []) if now - t < _SPAM_WINDOW_S]
+        uarr.append(now)
+        _SPAM_USER_HISTORY[uid] = uarr
+        if len(_SPAM_HISTORY) > 2000:
+            for k in list(_SPAM_HISTORY)[:500]:
+                _SPAM_HISTORY.pop(k, None)
+        if len(_SPAM_USER_HISTORY) > 2000:
+            for k in list(_SPAM_USER_HISTORY)[:500]:
+                _SPAM_USER_HISTORY.pop(k, None)
+        if len(arr) > _SPAM_MAX_MSGS or len(uarr) > _SPAM_USER_MAX_MSGS:
+            _SPAM_MUTE_UNTIL[uid] = now + _SPAM_MUTE_S
+            return True
+        text = _norm_text(message.content)
+        if text:
+            prev = _SPAM_LAST_TEXT.get(key)
+            if prev and prev[0] == text and now - prev[1] < _SPAM_DUP_S:
+                cnt = prev[2] + 1
+                _SPAM_LAST_TEXT[key] = (text, now, cnt)
+                if cnt >= 2:
+                    _SPAM_MUTE_UNTIL[uid] = now + _SPAM_MUTE_S
+                    return True
+            else:
+                _SPAM_LAST_TEXT[key] = (text, now, 1)
+        if len(_SPAM_LAST_TEXT) > 4000:
+            _SPAM_LAST_TEXT.clear()
+        return False
+    except Exception:
+        return False
+
+
+def _ai_allowed(user_id, text: str):
+    """Разрешает ли обращение к LLM. Возвращает (allowed, reason).
+    Действует и для Носителя: флуд/повторы не должны сжигать токены."""
+    try:
+        now = time.time()
+        uid = str(user_id)
+        if _AI_MUTED_UNTIL.get(uid, 0) > now:
+            return False, "muted"
+        norm = _norm_text(text)
+        last = _AI_LAST_TEXT.get(uid)
+        if norm and last and last[0] == norm and now - last[1] < _AI_DUP_S:
+            return False, "duplicate"
+        calls = [t for t in _AI_CALLS.get(uid, []) if now - t < 300.0]
+        recent = [t for t in calls if now - t < 15.0]
+        if len(recent) >= _AI_MAX_PER_15S or len(calls) >= _AI_MAX_PER_300S:
+            _AI_MUTED_UNTIL[uid] = now + _AI_MUTE_S
+            _AI_CALLS[uid] = calls
+            return False, "rate_limit"
+        calls.append(now)
+        _AI_CALLS[uid] = calls
+        if norm:
+            _AI_LAST_TEXT[uid] = (norm, now)
+        if len(_AI_CALLS) > 2000:
+            _AI_CALLS.clear()
+            _AI_LAST_TEXT.clear()
+        return True, ""
+    except Exception:
+        return True, ""
 
 
 def _is_duplicate_message(message_id: int) -> bool:
@@ -796,6 +1395,10 @@ def setup_commands(bot: commands.Bot):
     # ---------- Общие команды ----------
     @bot.hybrid_command(name="ask", description="Задать вопрос Райе Абер (П.Е.Р.С.И.К. ПРАЙМ)")
     async def ask(ctx: commands.Context, *, вопрос: str):
+        ai_ok, ai_reason = _ai_allowed(ctx.author.id, вопрос)
+        if not ai_ok:
+            await ctx.reply("⏳ Слишком часто или повторно — запрос отклонён без траты токенов.", mention_author=False)
+            return
         await ctx.defer()
         is_owner = ctx.author.id in _owner_ids_for(bot, ctx.guild)
         ans = await ask_raya_core(ctx.author.display_name, вопрос, is_owner)
@@ -1332,6 +1935,8 @@ async def main():
             asyncio.create_task(alerts_loop(bot))
             asyncio.create_task(presence_loop(bot))
             asyncio.create_task(apk_update_loop(bot))
+            asyncio.create_task(_mirror_server_loop(bot))
+            asyncio.create_task(discord_cmd_loop(bot))
 
     @bot.event
     async def on_command_error(ctx: commands.Context, error):
@@ -1347,12 +1952,22 @@ async def main():
 
     @bot.event
     async def on_message(message: discord.Message):
-        if message.author.bot:
+        # Зеркалим КАЖДОЕ сообщение всего Discord в реальном времени (GUI + контекст Райи)
+        try:
+            asyncio.create_task(_mirror_post({"type": "message", "message": _mirror_msg_payload(message)}))
+        except Exception:
+            pass
+        if message.author.bot and message.author.id != (bot.user.id if bot.user else 0):
             return
         if _is_duplicate_message(message.id):
             print(f"[DISCORD] Дубликат сообщения {message.id} проигнорирован", flush=True)
             return
+        if _is_spam(message):
+            print(f"[ANTISPAM] {message.author} [{message.channel}]: спам проигнорирован", flush=True)
+            return
         print(f"[DISCORD] {message.author} [{message.channel}]: {message.content[:100]!r}", flush=True)
+        if message.author.bot:
+            return
 
         # Сначала даём обработать команды (!команды и slash идут отдельно)
         if message.content.startswith(bot.command_prefix) and message.content != bot.command_prefix:
@@ -1383,6 +1998,11 @@ async def main():
                         await message.reply(f"⏳ Слишком часто пишешь, {message.author.mention}. Подожди {int(_SPAM_MUTE)} секунд.", mention_author=False)
                     except Exception:
                         pass
+                return
+            # Жёсткий лимит обращений к LLM: флуд, повторы и частые запросы не тратят токены
+            ai_ok, ai_reason = _ai_allowed(message.author.id, clean_q)
+            if not ai_ok:
+                print(f"[ANTISPAM] {message.author}: LLM-запрос отклонён ({ai_reason}), токены не тратятся", flush=True)
                 return
             # Автозапоминание: «запомни, что ...»
             m_remember = re.match(r"^запомни(?:,|\s)+(?:что\s+)?(.+)$", clean_q, re.IGNORECASE | re.DOTALL)
@@ -1428,6 +2048,28 @@ async def main():
                     print(f"[DISCORD] Не удалось отправить ответ: {type(e).__name__}: {e}", flush=True)
 
         await bot.process_commands(message)
+
+    @bot.event
+    async def on_message_edit(before: discord.Message, after: discord.Message):
+        if before.author.bot and before.author.id != (bot.user.id if bot.user else 0):
+            return
+        try:
+            payload = _mirror_msg_payload(after)
+            payload["edited"] = True
+            asyncio.create_task(_mirror_post({"type": "edit", "message": payload}))
+        except Exception:
+            pass
+
+    @bot.event
+    async def on_message_delete(message: discord.Message):
+        if message.author.bot and message.author.id != (bot.user.id if bot.user else 0):
+            return
+        try:
+            payload = _mirror_msg_payload(message)
+            payload["deleted"] = True
+            asyncio.create_task(_mirror_post({"type": "delete", "message": payload}))
+        except Exception:
+            pass
 
     async with bot:
         await bot.start(TOKEN)

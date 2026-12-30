@@ -65,6 +65,7 @@ set(GUI_SOURCES
     src/gui/memorywidget.cpp
     src/gui/settingswidget.cpp
     src/gui/converterwidget.cpp
+    src/gui/discordwidget.cpp
     src/gui/discordproc.h
     src/net/mobile_bridge.cpp
 )
@@ -77,6 +78,7 @@ set(GUI_HEADERS
     src/gui/memorywidget.h
     src/gui/settingswidget.h
     src/gui/converterwidget.h
+    src/gui/discordwidget.h
     src/net/mobile_bridge.h
 )
 

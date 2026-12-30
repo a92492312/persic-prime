@@ -1,0 +1,12 @@
+{
+  "appId": "ru.enterprise3826.parental",
+  "appName": "Райя · Родительский контроль",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

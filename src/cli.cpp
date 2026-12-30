@@ -37,7 +37,7 @@ void Cli::setupOptions() {
     QCommandLineOption claudeCodeOpt(QStringList() << "claude-code", "использовать локальный Claude Code");
     QCommandLineOption claudeModelOpt(QStringList() << "claude-model", "модель для Claude Code", "model", "qwen2.5-coder:3b");
     QCommandLineOption opencodeOpt(QStringList() << "opencode", "использовать OpenCode CLI");
-    QCommandLineOption opencodeModelOpt(QStringList() << "opencode-model", "модель для OpenCode", "model", "omniroute/deepseek-web/deepseek-chat");
+    QCommandLineOption opencodeModelOpt(QStringList() << "opencode-model", "модель для OpenCode", "model", "opencode/deepseek-v4.1-flash-free");
     QCommandLineOption vncOpt(QStringList() << "vnc", "порт VNC (0 = выкл)", "port", "0");
 
     // Account subcommands

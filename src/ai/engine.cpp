@@ -112,7 +112,7 @@ QString Engine::ask(const QString& question, int timeout_ms) {
     case Engine::OpenCode: {
         QStringList models;
         const QString primary = m_openCodeConfig.model.isEmpty()
-            ? QString("ds-browser/deepseek-browser")
+            ? QString("opencode/deepseek-v4.1-flash-free")
             : m_openCodeConfig.model;
         models << primary;
         for (const QString& m : m_openCodeConfig.fallback_models) {
@@ -135,6 +135,10 @@ QString Engine::ask(const QString& question, int timeout_ms) {
             QJsonObject cfg{{"model", model}};
             env.insert("OPENCODE_CONFIG_CONTENT",
                        QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
+            if (env.value("OPENCODE_SERVER_PASSWORD").isEmpty())
+                env.insert("OPENCODE_SERVER_PASSWORD", qEnvironmentVariable("OPENCODE_SERVER_PASSWORD", qEnvironmentVariable("OPENCODE_PASSWORD", QStringLiteral("raya-prime-4096"))));
+            if (env.value("OPENCODE_PASSWORD").isEmpty())
+                env.insert("OPENCODE_PASSWORD", qEnvironmentVariable("OPENCODE_PASSWORD", QStringLiteral("raya-prime-4096")));
             process.setProcessEnvironment(env);
             process.setStandardInputFile(QProcess::nullDevice());
             if (!m_openCodeConfig.directory.isEmpty())
