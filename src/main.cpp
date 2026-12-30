@@ -17,6 +17,9 @@
 #include <QMessageBox>
 #include <QDateTime>
 #include <QTextStream>
+#include <QLockFile>
+#include <QDir>
+#include <QFileInfo>
 
 #include "cli.h"
 #include "core/config.h"
@@ -33,6 +36,23 @@
 #include "gui/mainwindow.h"
 
 static QTextStream cout(stdout);
+
+// Единственный экземпляр GUI. Дубликаты появляются из-за трёх способов запуска
+// (ярлык .desktop, raya-all.service -> start_all_raya.sh, таймер raya-autostart.timer)
+// и порождают второй Discord-бот, второй мост и конфликт портов 4096/8765.
+static bool acquireSingleInstanceLock() {
+    static QLockFile lock(QDir::tempPath() + QStringLiteral("/persic_prime_gui.lock"));
+    lock.setStaleLockTime(60);   // если владелец умер — блок снимается сам
+    return lock.tryLock(200);
+}
+
+// Страховка для уже запущенных (старых) экземпляров, которые блок не держат:
+// если мост Райи уже слушает 8765 — второй GUI не нужен.
+static bool guiAlreadyListening() {
+    QTcpSocket sock;
+    sock.connectToHost(QStringLiteral("127.0.0.1"), 8765);
+    return sock.waitForConnected(300);
+}
 
 // Forward declarations for CLI commands
 static void runAsk(const Cli& cli);
@@ -67,6 +87,11 @@ int main(int argc, char* argv[]) {
 
         switch (cli.command()) {
         case Cli::Command::Gui: {
+            if (!acquireSingleInstanceLock() || guiAlreadyListening()) {
+                cout << "[GUI] П.Е.Р.С.И.К. «ПРАЙМ» уже запущена — второй экземпляр не нужен.\n";
+                cout.flush();
+                return 0;
+            }
             // Build config
             BrainConfig config;
             config.webdriver_url = cli.webdriverUrl().isEmpty()

@@ -76,7 +76,7 @@ void GeminiClient::sendRequest(const QString& question, const QString& systemCon
 
     emit thinking();
 
-    if (m_config.worker_url.contains("11434") || m_config.model.contains(":")) {
+    if (m_config.worker_url.contains("11434") || m_config.worker_url.contains("10100") || m_config.model.contains(":")) {
         if (m_config.worker_url.contains("10100") || m_config.model.contains("MAGNITUDE", Qt::CaseInsensitive) || m_config.model.startsWith("hf:")) {
         QString url = QString("http://%1.%2.%3.%4:10100/inference/v1/chat/completions").arg(127).arg(0).arg(0).arg(1);
         QString modelName = m_config.model.trimmed();

@@ -7,6 +7,10 @@
 #include <QDateTime>
 #include <QMap>
 #include <QVector>
+#include <QMutex>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QSet>
 #include "core/config.h"
 
 struct RayaDeviceInfo {
@@ -40,10 +44,17 @@ public:
     QString deviceAccess(const QString& key) const;
     void setDeviceAccess(const QString& key, const QString& access);
 
+    // Живое зеркало Discord: сервер (каналы, роли, участники) и весь чат в реальном времени
+    QJsonObject discordState() const;
+    QString discordContextForPrompt(int maxMessages = 80, bool includeDm = true) const;
+
 signals:
     void externalIncomingMessage(const QString& source, const QString& sender, const QString& question);
     void externalChatEvent(const QString& source, const QString& sender, const QString& question, const QString& answer);
     void devicesChanged();
+    void discordMirrorEvent(const QJsonObject& message);
+    void discordServerUpdated(const QJsonObject& server);
+    void dossierUpdated();
 
 private slots:
     void onNewConnection();
@@ -54,6 +65,23 @@ private:
     void trackDevice(const QString& ip, const QString& userAgent, const QString& source, bool owner, const QString& sender = QString());
     void loadDevices();
     QString devicesFilePath() const;
+    void handleDiscordMirror(const QByteArray& body);
+    void loadDiscordState();
+    void loadDiscordServerFile();
+    void analyzeNextDossierPerson(const QString& preferId = QString());
+    void ingestDiscordMembersToDossier(const QJsonObject& server);
+    QSet<QString> discordAllowedDossierIds(const QJsonObject& server) const;
+    void scheduleDiscordSave();
+    void saveDiscordState();
+    QString discordStateFilePath() const;
+
+    mutable QMutex m_discordMutex;
+    QJsonObject m_discordServer;
+    QJsonArray m_discordMessages;
+    qint64 m_discordLastEventTs = 0;
+    qint64 m_discordServerFileMtime = 0;
+    bool m_discordSavePending = false;
+    bool m_aiAnalyzeBusy = false;
 
     QTcpServer m_server;
     Soul& m_soul;

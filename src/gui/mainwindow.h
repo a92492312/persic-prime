@@ -25,6 +25,7 @@ class DossierWidget;
 class ConverterWidget;
 class MemoryWidget;
 class SettingsWidget;
+class DiscordWidget;
 class QTableWidget;
 
 class MainWindow : public QWidget {
@@ -71,6 +72,7 @@ private:
     ConverterWidget* m_converterWidget;
     MemoryWidget* m_memoryWidget;
     SettingsWidget* m_settingsWidget;
+    DiscordWidget* m_discordWidget = nullptr;
     QTableWidget* m_devicesWidget = nullptr;
 
     QMenuBar* m_menuBar;

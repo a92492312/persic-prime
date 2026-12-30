@@ -75,7 +75,7 @@ private:
     bool m_claudeCode = false;
     QString m_claudeModel = "qwen2.5-coder:3b";
     bool m_opencode = false;
-    QString m_opencodeModel = "omniroute/deepseek-web/deepseek-chat";
+    QString m_opencodeModel = "opencode/deepseek-v4.1-flash-free";
     quint16 m_vncPort = 0;
 
     // Account subcommand

@@ -97,7 +97,7 @@ void ChatWidget::setDefaultEngine(const QString& provider, const QString& model)
     updateModelsForProvider(idx);
     if (model.isEmpty()) {
         if (provider == "opencode") {
-            int di = m_modelBox->findData("ds-browser/deepseek-browser");
+            int di = m_modelBox->findData("opencode/deepseek-v4.1-flash-free");
             if (di >= 0) m_modelBox->setCurrentIndex(di);
         }
     } else {

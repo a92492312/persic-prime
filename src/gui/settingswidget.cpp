@@ -349,7 +349,7 @@ void SettingsWidget::loadSettings() {
     m_defaultProvider->setCurrentIndex(pIdx);
     const QString defaultMod = s.value("default_model",
         pIdx == 1 ? QString("gemini-3.5-flash-lite")
-        : (defProv == "opencode" ? QString("ds-browser/deepseek-browser") : QString("deepseek-chat"))).toString();
+        : (defProv == "opencode" ? QString("opencode/deepseek-v4.1-flash-free") : QString("deepseek-chat"))).toString();
     int mIdx = m_defaultModel->findData(defaultMod);
     if (mIdx < 0) mIdx = m_defaultModel->findText(defaultMod);
     if (mIdx >= 0) m_defaultModel->setCurrentIndex(mIdx);

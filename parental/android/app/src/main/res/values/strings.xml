@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Райя · Родительский контроль</string>
+    <string name="title_activity_main">Райя · Родительский контроль</string>
+    <string name="package_name">ru.enterprise3826.parental</string>
+    <string name="custom_url_scheme">ru.enterprise3826.parental</string>
+    <string name="accessibility_desc">Райя следит за запуском приложений, лимитами экранного времени и защитой от удаления. Сервис включён по просьбе родителя.</string>
+</resources>
